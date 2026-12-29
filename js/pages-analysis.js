@@ -926,7 +926,12 @@
           if (bScanRek) bScanRek.addEventListener('click', function () {
             bScanRek.disabled = true; bScanRek.textContent = 'Memindai pasar...';
             w.T('screener.refresh', {}, { sesudah: [['stocks.recommend', { market: stateRek.market, style: stateRek.style, capTier: stateRek.capTier, sector: stateRek.sector, syariahOnly: stateRek.syariahOnly }]] })
-              .then(function (res) { w.UI.toast('Screener diperbarui (' + (res.updated || 0) + ' data live lintas 5 tingkatan).', 'ok'); w.Router.muatUlang(); })
+              .then(function (res) {
+                w.Data.tandaiBasi('stocks.recommend');
+                w.Data.tandaiBasi('screener.list');
+                w.UI.toast('Screener diperbarui (' + (res.updated || 0) + ' data live lintas 5 tingkatan).', 'ok');
+                w.Router.muatUlang();
+              })
               .catch(function (er) { w.UI.toast(er.message, 'err'); bScanRek.disabled = false; bScanRek.textContent = 'Scan Live'; });
           });
           var rst = ctx.el.querySelector('#btn-reset-rek');

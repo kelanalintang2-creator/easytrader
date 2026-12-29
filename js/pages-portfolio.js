@@ -156,7 +156,12 @@
           if (bScanH) bScanH.addEventListener('click', function () {
             bScanH.disabled = true; bScanH.textContent = 'Memindai...';
             w.T('screener.refresh', {}, { sesudah: [['screener.list', { market: stateScr.market, capTier: stateScr.capTier, sector: stateScr.sector }]] })
-              .then(function (r) { w.UI.toast('Signal harian diperbarui (' + (r.updated || 0) + ' data).', 'ok'); w.Router.muatUlang(); })
+              .then(function (r) {
+                w.Data.tandaiBasi('screener.list');
+                w.Data.tandaiBasi('stocks.recommend');
+                w.UI.toast('Signal harian diperbarui (' + (r.updated || 0) + ' data).', 'ok');
+                w.Router.muatUlang();
+              })
               .catch(function (er) { w.UI.toast(er.message, 'err'); bScanH.disabled = false; bScanH.textContent = 'Scan Pasar Live'; });
           });
           var sMk = ctx.el.querySelector('#scr-mk');
