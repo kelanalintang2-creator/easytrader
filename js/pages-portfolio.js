@@ -123,9 +123,10 @@
                       var isBuy = it.direction === 'BUY';
                       var tLbl = tierLabelScr(it.cap_tier || it.capTier);
                       var pk = isPicked(it.market, it.symbol);
+                      var isPullback = String(it.risk_badge || '').indexOf('Pullback') > -1;
                       return '<article class="card ' + (isBuy ? 'card-bull' : it.direction === 'SELL' ? 'card-bear' : '') + ' stack-sm">' +
                         '<div class="row-between"><strong class="h2">' + esc(it.symbol) + '</strong><span class="badge badge-indigo num">Grade ' + esc(it.grade) + ' · ' + it.score + '%</span></div>' +
-                        '<div class="row"><span class="badge ' + (isBuy ? 'badge-bull' : 'badge-bear') + '">' + esc(it.direction) + ' · ' + esc(it.trading_style || it.timeframe) + '</span>' + (tLbl ? '<span class="badge badge-muted">' + esc(tLbl) + '</span>' : '') + (it.sector ? '<span class="badge badge-muted">' + esc(it.sector) + '</span>' : '') + '<span class="badge badge-muted">' + esc(it.market) + '</span></div>' +
+                        '<div class="row"><span class="badge ' + (isBuy ? 'badge-bull' : 'badge-bear') + '">' + esc(it.direction) + ' · ' + esc(it.trading_style || it.timeframe) + '</span>' + (isPullback ? '<span class="badge badge-warn">Pullback · Antre LIMIT</span>' : '') + (tLbl ? '<span class="badge badge-muted">' + esc(tLbl) + '</span>' : '') + (it.sector ? '<span class="badge badge-muted">' + esc(it.sector) + '</span>' : '') + '<span class="badge badge-muted">' + esc(it.market) + '</span></div>' +
                         '<p style="font-size:13px">' + esc(it.summary_text) + '</p>' +
                         '<div class="row-between num" style="font-size:12.5px"><span>Entry <b>' + w.ChartUI.fmtPx(it.entry, cur) + '</b></span><span class="text-bull">TP1 <b>' + w.ChartUI.fmtPx(it.tp1, cur) + '</b></span></div>' +
                         '<div class="row">' +

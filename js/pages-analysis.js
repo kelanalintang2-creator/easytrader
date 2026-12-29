@@ -875,9 +875,10 @@
                     }
                     var cur = it.market === 'SAHAM_ID' ? 'IDR' : 'USD';
                     var cTier = it.cap_tier || it.capTier || '';
+                    var isPullback = String(it.risk_badge || '').indexOf('Pullback') > -1;
                     return '<article class="card ' + (it.direction === 'BUY' ? 'card-bull' : '') + ' stack-sm">' +
                       '<div class="row-between"><div><strong class="h2">' + esc(it.symbol) + '</strong> <span class="muted" style="font-size:12px">' + esc(it.company_name || '') + '</span></div><span class="badge badge-indigo num">Grade ' + esc(it.grade) + ' · ' + it.score + '%</span></div>' +
-                      '<div class="row"><span class="badge badge-bull">' + esc(it.direction) + ' · ' + esc(it.trading_style || stateRek.style) + ' (' + esc(it.timeframe) + ')</span>' + (cTier ? '<span class="badge badge-muted">' + esc(tierLabel(cTier)) + '</span>' : '') + (it.sector ? '<span class="badge badge-muted">' + esc(it.sector) + '</span>' : '') + (it.is_syariah ? '<span class="badge badge-info">Syariah</span>' : '') + '</div>' +
+                      '<div class="row"><span class="badge badge-bull">' + esc(it.direction) + ' · ' + esc(it.trading_style || stateRek.style) + ' (' + esc(it.timeframe) + ')</span>' + (isPullback ? '<span class="badge badge-warn">Pullback · Antre LIMIT</span>' : '') + (cTier ? '<span class="badge badge-muted">' + esc(tierLabel(cTier)) + '</span>' : '') + (it.sector ? '<span class="badge badge-muted">' + esc(it.sector) + '</span>' : '') + (it.is_syariah ? '<span class="badge badge-info">Syariah</span>' : '') + '</div>' +
                       '<div class="row-between num" style="font-size:13px;background:var(--card);padding:8px 10px;border-radius:var(--radius-sm);border:1px solid var(--border)">' +
                         '<span>Entry <b>' + w.ChartUI.fmtPx(it.entry, cur) + '</b></span>' +
                         '<span class="text-bear">SL <b>' + w.ChartUI.fmtPx(it.sl, cur) + '</b></span>' +
