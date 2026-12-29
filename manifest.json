@@ -1,0 +1,25 @@
+{
+  "name": "EasyTrader - Analisa Teknikal & Broksum",
+  "short_name": "EasyTrader",
+  "description": "Analisa teknikal multi-market real-time, rekomendasi saham 4 gaya trading, dan pelacak Broker Summary IDX.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F8FAFC",
+  "theme_color": "#5B5CE6",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
