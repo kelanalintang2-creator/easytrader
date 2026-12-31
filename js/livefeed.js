@@ -16,6 +16,9 @@
   var alertTimer = null;
   var alertRunning = false;
 
+  var tradeTimer = null;
+  var tradeRunning = false;
+
   function isJamBursaIDX() {
     try {
       var nowWIB = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Jakarta' }));
@@ -197,6 +200,71 @@
     }, 15000);
   }
 
+  // 4) Smart Real-Time Auto-Buy Limit & Auto-SL/TP Paper Trade Watcher (HANYA aktif bila ada posisi RUNNING!)
+  function getRunningTradesCached() {
+    var k = w.Data ? w.Data.kunci('trades.list', {}) : '';
+    var c = w.Data && w.Data.c && w.Data.c[k];
+    if (!c || !c.d) return [];
+    var all = (c.d.paperTrades || []).concat(c.d.realTrades || []);
+    return all.filter(function (t) { return t && t.status === 'RUNNING'; });
+  }
+
+  function stopTradeWatcher() {
+    tradeRunning = false;
+    if (tradeTimer) { clearInterval(tradeTimer); tradeTimer = null; }
+  }
+
+  function checkTradesNow(manual) {
+    if (!w.Sesi || !w.Sesi.me || (!manual && document.hidden)) return Promise.resolve(null);
+    var running = getRunningTradesCached();
+    if (!manual && !running.length) return Promise.resolve(null);
+    if (!manual && w.API && w.API.sibuk > 0) return Promise.resolve(null);
+    if (!manual && !isJamBursaIDX() && running.every(function (t) { return t.market === 'SAHAM_ID'; })) {
+      return Promise.resolve(null);
+    }
+    return w.API.panggil('trades.refreshPrices', {}, { diam: !manual, sesudah: [['trades.list', {}]] })
+      .then(function (res) {
+        var evs = (res && res.events) || [];
+        if (evs.length) {
+          playAlarmSound();
+          evs.forEach(function (ev) {
+            var cur = ev.market === 'SAHAM_ID' ? 'IDR' : 'USD';
+            var pxTxt = w.ChartUI ? w.ChartUI.fmtPx(ev.price, cur) : ev.price;
+            var msg = '';
+            if (ev.event === 'LIMIT_FILLED') {
+              msg = 'AUTO-BUY LIMIT ' + ev.symbol + ' (' + ev.lot + ' lot) terbeli di ' + pxTxt + '!';
+              showBrowserNotif('Auto-Buy Paper Trade: ' + ev.symbol, msg);
+              if (w.UI) w.UI.toast(msg, 'ok');
+            } else if (ev.event === 'TP_HIT') {
+              var rpP = Math.round(Math.abs(ev.pnl || 0)).toLocaleString('id-ID');
+              msg = 'TP HIT! ' + ev.symbol + ' terjual otomatis di ' + pxTxt + ' (+Rp' + rpP + ' / +' + Number(ev.pnlPct || 0).toFixed(2) + '%)';
+              showBrowserNotif('Take Profit Tercapai: ' + ev.symbol, msg);
+              if (w.UI) w.UI.toast(msg, 'ok');
+            } else if (ev.event === 'SL_HIT') {
+              var rpL = Math.round(Math.abs(ev.pnl || 0)).toLocaleString('id-ID');
+              msg = 'SL HIT! ' + ev.symbol + ' terjual otomatis di ' + pxTxt + ' (-Rp' + rpL + ' / ' + Number(ev.pnlPct || 0).toFixed(2) + '%)';
+              showBrowserNotif('Stop Loss Tercapai: ' + ev.symbol, msg);
+              if (w.UI) w.UI.toast(msg, 'warn');
+            }
+          });
+        }
+        if ((evs.length || (res && res.updated > 0)) && w.Router && w.Router.aktif === 'trades') {
+          w.Router.segarkanDiam();
+        }
+        return res;
+      })
+      .catch(function () { return null; });
+  }
+
+  function startTradeWatcher() {
+    if (tradeRunning) return;
+    tradeRunning = true;
+    tradeTimer = setInterval(function () {
+      if (!tradeRunning || !w.Sesi || !w.Sesi.me || document.hidden) return;
+      checkTradesNow(false);
+    }, 22000);
+  }
+
   w.LiveFeed = {
     start: start,
     stop: stop,
@@ -205,6 +273,9 @@
     startAlertWatcher: startAlertWatcher,
     stopAlertWatcher: stopAlertWatcher,
     checkAlertsNow: checkAlertsNow,
+    startTradeWatcher: startTradeWatcher,
+    stopTradeWatcher: stopTradeWatcher,
+    checkTradesNow: checkTradesNow,
     playAlarmSound: playAlarmSound,
     requestNotifPermission: requestNotifPermission,
     isJamBursaIDX: isJamBursaIDX

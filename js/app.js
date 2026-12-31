@@ -146,7 +146,7 @@
         sessionStorage.removeItem('et_me');
       } catch (e) {}
       w.API.token = ''; this.me = null; this.uid = ''; this.boot = null;
-      if (w.LiveFeed) { w.LiveFeed.stop(); w.LiveFeed.stopDashboard(); w.LiveFeed.stopAlertWatcher(); }
+      if (w.LiveFeed) { w.LiveFeed.stop(); w.LiveFeed.stopDashboard(); w.LiveFeed.stopAlertWatcher(); if (w.LiveFeed.stopTradeWatcher) w.LiveFeed.stopTradeWatcher(); }
       Shell.terpasang = false;
       w.PageAuth.render(document.getElementById('app'));
     },
@@ -230,6 +230,7 @@
       this.bindShell();
       updateInstallButtons();
       if (w.LiveFeed && w.LiveFeed.startAlertWatcher) w.LiveFeed.startAlertWatcher();
+      if (w.LiveFeed && w.LiveFeed.startTradeWatcher) w.LiveFeed.startTradeWatcher();
     },
 
     setDrawer: function (open) {

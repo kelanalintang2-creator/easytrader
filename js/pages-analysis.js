@@ -713,16 +713,229 @@
         if (rm) rm.addEventListener('input', updRisk);
         if (rp) rp.addEventListener('input', updRisk);
 
+        var openPaperBuyModal = function (r) {
+          var prev = document.getElementById('et-pt-modal');
+          if (prev) prev.remove();
+          var cur = r.market === 'SAHAM_ID' ? 'IDR' : 'USD';
+          var mult = r.market === 'SAHAM_ID' ? 100 : 1;
+          var unitLabel = r.market === 'SAHAM_ID' ? 'Lot' : 'Unit';
+          var fmtVal = function (n) {
+            var v = Number(n || 0);
+            if (cur === 'IDR') return (v < 0 ? '-Rp' : 'Rp') + Math.round(Math.abs(v)).toLocaleString('id-ID');
+            return (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
+          };
+          var initEntry = Number(r.entry || r.lastPrice || 0);
+          var livePx = Number(r.lastPrice || initEntry || 0);
+          var calcDef = hitungRisiko(r);
+          var initLot = Math.max(1, Number(calcDef.lotNum || 1));
+
+          w.Q('trades.list', {}).then(function (trInfo) {
+            var tradingBalance = (trInfo && trInfo.paperBalance != null) ? Number(trInfo.paperBalance) : 100000000;
+            // Jika lot default melebihi saldo, otomatis turunkan ke maks lot yang terjangkau (min 1)
+            if (initEntry > 0 && initLot * initEntry * mult > tradingBalance) {
+              var maxL = Math.floor(tradingBalance / (initEntry * mult));
+              initLot = Math.max(1, maxL);
+            }
+
+            var orderMode = (initEntry > 0 && livePx > 0 && initEntry < livePx) ? 'LIMIT' : 'MARKET';
+            var tpTargetSel = 'TP1';
+
+            var wrap = document.createElement('div');
+            wrap.id = 'et-pt-modal';
+            wrap.className = 'drp-backdrop';
+            wrap.setAttribute('role', 'dialog');
+            wrap.setAttribute('aria-modal', 'true');
+            wrap.setAttribute('aria-label', 'Order Beli Paper Trade ' + r.symbol);
+            wrap.innerHTML =
+              '<div class="drp-sheet pt-sheet">' +
+                '<div class="drp-handle"></div>' +
+                '<div class="row-between">' +
+                  '<div class="row"><span class="pf-avatar">' + esc(r.symbol.slice(0, 4)) + '</span><div><h2 class="h2" style="margin:0">Beli Paper Trade · ' + esc(r.symbol) + '</h2><span class="muted" style="font-size:12px">' + esc(r.market) + (r.market === 'SAHAM_ID' ? ' · 1 Lot = 100 lembar' : '') + '</span></div></div>' +
+                  '<button type="button" class="btn btn-sm" id="pt-close" aria-label="Tutup">&times;</button>' +
+                '</div>' +
+
+                '<div class="tabs" role="tablist" aria-label="Tipe Order Paper Trade">' +
+                  '<button type="button" class="tab-btn" style="flex:1" data-pt-mode="MARKET" aria-selected="' + (orderMode === 'MARKET') + '">Beli Langsung</button>' +
+                  '<button type="button" class="tab-btn" style="flex:1" data-pt-mode="LIMIT" aria-selected="' + (orderMode === 'LIMIT') + '">Auto-Buy (Antre Limit)</button>' +
+                '</div>' +
+
+                '<div class="pt-bal-bar">' +
+                  '<div><span class="muted" style="font-size:11.5px">Trading Balance (Kas Tersedia)</span><strong class="h3 num" style="display:block">' + fmtVal(tradingBalance) + '</strong></div>' +
+                  '<div style="text-align:right"><span class="muted" style="font-size:11.5px">Harga Live</span><strong class="num" style="display:block">' + w.ChartUI.fmtPx(livePx, cur) + '</strong></div>' +
+                '</div>' +
+
+                '<div class="field">' +
+                  '<div class="row-between"><label for="pt-entry" id="pt-entry-lbl">' + (orderMode === 'LIMIT' ? 'Harga Target Auto-Buy (Limit)' : 'Harga Beli (Entry)') + '</label><div class="row"><button type="button" class="pt-chip" id="pt-px-an">Entry Analisa</button><button type="button" class="pt-chip" id="pt-px-live">Harga Live</button></div></div>' +
+                  '<input id="pt-entry" class="input num" type="number" step="any" inputmode="decimal" value="' + initEntry + '">' +
+                  '<span class="muted" id="pt-mode-hint" style="font-size:11.5px">' + (orderMode === 'LIMIT' ? 'Order masuk antrean Open dan otomatis terbeli saat harga live menyentuh <= target beli.' : 'Langsung masuk Portofolio Aktif dan otomatis terjual bila harga menyentuh SL atau TP.') + '</span>' +
+                '</div>' +
+
+                '<div class="field">' +
+                  '<div class="row-between"><label for="pt-lot">Jumlah ' + unitLabel + '</label><div class="row"><button type="button" class="pt-chip" data-pt-pct="0.1">10%</button><button type="button" class="pt-chip" data-pt-pct="0.25">25%</button><button type="button" class="pt-chip" data-pt-pct="0.5">50%</button><button type="button" class="pt-chip" data-pt-pct="1">Max</button></div></div>' +
+                  '<div class="pt-lot-row">' +
+                    '<button type="button" class="btn btn-sm" id="pt-lot-dec" aria-label="Kurangi lot">-</button>' +
+                    '<input id="pt-lot" class="input num" style="text-align:center;font-weight:700" type="number" min="1" step="1" inputmode="numeric" value="' + initLot + '">' +
+                    '<button type="button" class="btn btn-sm" id="pt-lot-inc" aria-label="Tambah lot">+</button>' +
+                  '</div>' +
+                '</div>' +
+
+                '<div class="stack-sm">' +
+                  '<div class="row-between"><span style="font-size:12.5px;font-weight:700;color:var(--ink-2)">Auto-SL &amp; Auto-TP (Bisa Diedit)</span><button type="button" class="pt-chip" id="pt-reset-sltp">Reset ke Analisa</button></div>' +
+                  '<div class="grid-2">' +
+                    '<div class="field"><label for="pt-sl" class="text-bear">Stop Loss (Auto-Sell Rugi)</label><input id="pt-sl" class="input num" type="number" step="any" inputmode="decimal" value="' + (r.sl || 0) + '"></div>' +
+                    '<div class="field"><label for="pt-tp1" class="text-bull">Take Profit 1 (TP1)</label><input id="pt-tp1" class="input num" type="number" step="any" inputmode="decimal" value="' + (r.tp1 || 0) + '"></div>' +
+                    '<div class="field"><label for="pt-tp2">Take Profit 2 (TP2)</label><input id="pt-tp2" class="input num" type="number" step="any" inputmode="decimal" value="' + (r.tp2 || 0) + '"></div>' +
+                    '<div class="field"><label for="pt-tp3">Take Profit 3 (TP3)</label><input id="pt-tp3" class="input num" type="number" step="any" inputmode="decimal" value="' + (r.tp3 || 0) + '"></div>' +
+                  '</div>' +
+                  '<div class="row-between" style="font-size:12.5px"><span class="muted">Target Auto-Sell Profit:</span><div class="row"><button type="button" class="pt-chip btn-picked" data-pt-tgt="TP1">TP1</button><button type="button" class="pt-chip" data-pt-tgt="TP2">TP2</button><button type="button" class="pt-chip" data-pt-tgt="TP3">TP3</button></div></div>' +
+                '</div>' +
+
+                '<div class="pt-summary-box" id="pt-calc-box"></div>' +
+
+                '<div class="row">' +
+                  '<button type="button" class="btn" id="pt-cancel" style="flex:1">Batal</button>' +
+                  '<button type="button" class="btn btn-primary" id="pt-submit" style="flex:2">Beli Sekarang</button>' +
+                '</div>' +
+              '</div>';
+            document.body.appendChild(wrap);
+
+            var inpEntry = wrap.querySelector('#pt-entry');
+            var inpLot = wrap.querySelector('#pt-lot');
+            var inpSl = wrap.querySelector('#pt-sl');
+            var inpTp1 = wrap.querySelector('#pt-tp1');
+            var inpTp2 = wrap.querySelector('#pt-tp2');
+            var inpTp3 = wrap.querySelector('#pt-tp3');
+            var calcBox = wrap.querySelector('#pt-calc-box');
+            var btnSub = wrap.querySelector('#pt-submit');
+            var lblEntry = wrap.querySelector('#pt-entry-lbl');
+            var modeHint = wrap.querySelector('#pt-mode-hint');
+
+            var tutup = function () { wrap.remove(); };
+            wrap.addEventListener('click', function (e) { if (e.target === wrap) tutup(); });
+            wrap.querySelector('#pt-close').addEventListener('click', tutup);
+            wrap.querySelector('#pt-cancel').addEventListener('click', tutup);
+
+            function setMode(m) {
+              orderMode = m;
+              wrap.querySelectorAll('[data-pt-mode]').forEach(function (b) {
+                b.setAttribute('aria-selected', String(b.getAttribute('data-pt-mode') === m));
+              });
+              lblEntry.textContent = m === 'LIMIT' ? 'Harga Target Auto-Buy (Limit)' : 'Harga Beli (Entry)';
+              modeHint.textContent = m === 'LIMIT'
+                ? 'Order masuk antrean Open dan otomatis terbeli saat harga live menyentuh <= target beli.'
+                : 'Langsung masuk Portofolio Aktif dan otomatis terjual bila harga menyentuh SL atau TP.';
+              hitungOrder();
+            }
+
+            wrap.querySelectorAll('[data-pt-mode]').forEach(function (b) {
+              b.addEventListener('click', function () { setMode(b.getAttribute('data-pt-mode')); });
+            });
+            wrap.querySelectorAll('[data-pt-tgt]').forEach(function (b) {
+              b.addEventListener('click', function () {
+                tpTargetSel = b.getAttribute('data-pt-tgt');
+                wrap.querySelectorAll('[data-pt-tgt]').forEach(function (x) { x.classList.toggle('btn-picked', x === b); });
+                hitungOrder();
+              });
+            });
+
+            function hitungOrder() {
+              var px = Number(inpEntry.value || 0);
+              var lot = Math.max(1, Math.floor(Number(inpLot.value || 1)));
+              var slV = Number(inpSl.value || 0);
+              var tpSelV = tpTargetSel === 'TP3' ? Number(inpTp3.value || 0) : (tpTargetSel === 'TP2' ? Number(inpTp2.value || 0) : Number(inpTp1.value || 0));
+              if (!(tpSelV > 0)) tpSelV = Number(inpTp1.value || 0);
+              var cost = px * lot * mult;
+              var sisa = tradingBalance - cost;
+              var cukup = px > 0 && lot >= 1 && sisa >= 0;
+              var riskRp = slV > 0 && px > 0 ? Math.abs(px - slV) * lot * mult : 0;
+              var riskPct = slV > 0 && px > 0 ? ((slV - px) / px) * 100 : 0;
+              var rewardRp = tpSelV > 0 && px > 0 ? Math.abs(tpSelV - px) * lot * mult : 0;
+              var rewardPct = tpSelV > 0 && px > 0 ? ((tpSelV - px) / px) * 100 : 0;
+
+              calcBox.innerHTML =
+                '<div class="row-between"><span class="muted">' + (orderMode === 'LIMIT' ? 'Dana Antre (Open)' : 'Total Beli (Invested)') + '</span><strong class="num">' + fmtVal(cost) + (r.market === 'SAHAM_ID' ? ' <span class="muted" style="font-weight:500">(' + (lot * 100).toLocaleString('id-ID') + ' lbr)</span>' : '') + '</strong></div>' +
+                '<div class="row-between"><span class="muted">Sisa Trading Balance</span><strong class="num ' + (sisa < 0 ? 'text-bear' : '') + '">' + fmtVal(sisa) + '</strong></div>' +
+                '<div class="row-between"><span class="muted">Auto-SL (Rugi Maks)</span><span class="num text-bear">-' + fmtVal(riskRp) + ' (' + riskPct.toFixed(1) + '%)</span></div>' +
+                '<div class="row-between"><span class="muted">Auto-TP (' + tpTargetSel + ')</span><span class="num text-bull">+' + fmtVal(rewardRp) + ' (+' + Math.abs(rewardPct).toFixed(1) + '%)</span></div>' +
+                (!cukup ? '<div class="text-bear" style="font-size:12px;font-weight:600;margin-top:4px">Saldo Trading Balance tidak mencukupi. Kurangi jumlah ' + unitLabel.toLowerCase() + ' atau atur ulang modal di menu Paper Trade.</div>' : '');
+
+              btnSub.disabled = !cukup;
+              btnSub.textContent = (orderMode === 'LIMIT' ? 'Pasang Auto-Buy ' : 'Beli ') + r.symbol + ' (' + lot + ' ' + unitLabel + ')';
+            }
+
+            [inpEntry, inpLot, inpSl, inpTp1, inpTp2, inpTp3].forEach(function (el) {
+              el.addEventListener('input', function () {
+                if (el === inpEntry && livePx > 0) {
+                  var vPx = Number(inpEntry.value || 0);
+                  var isSellDir = r.direction === 'SELL';
+                  if (vPx > 0) {
+                    var shouldLimit = isSellDir ? (vPx > livePx) : (vPx < livePx);
+                    if (shouldLimit && orderMode !== 'LIMIT') { setMode('LIMIT'); return; }
+                    if (!shouldLimit && orderMode !== 'MARKET') { setMode('MARKET'); return; }
+                  }
+                }
+                hitungOrder();
+              });
+            });
+            wrap.querySelector('#pt-px-an').addEventListener('click', function () {
+              inpEntry.value = initEntry;
+              setMode((initEntry > 0 && livePx > 0 && initEntry < livePx) ? 'LIMIT' : 'MARKET');
+            });
+            wrap.querySelector('#pt-px-live').addEventListener('click', function () { inpEntry.value = livePx; setMode('MARKET'); });
+            wrap.querySelector('#pt-lot-dec').addEventListener('click', function () { inpLot.value = Math.max(1, Math.floor(Number(inpLot.value || 1)) - 1); hitungOrder(); });
+            wrap.querySelector('#pt-lot-inc').addEventListener('click', function () { inpLot.value = Math.max(1, Math.floor(Number(inpLot.value || 1)) + 1); hitungOrder(); });
+            wrap.querySelectorAll('[data-pt-pct]').forEach(function (b) {
+              b.addEventListener('click', function () {
+                var pct = Number(b.getAttribute('data-pt-pct'));
+                var px = Number(inpEntry.value || 0);
+                if (px > 0) {
+                  var maxL = Math.floor((tradingBalance * pct) / (px * mult));
+                  inpLot.value = Math.max(1, maxL);
+                  hitungOrder();
+                }
+              });
+            });
+            wrap.querySelector('#pt-reset-sltp').addEventListener('click', function () {
+              inpSl.value = r.sl || 0; inpTp1.value = r.tp1 || 0; inpTp2.value = r.tp2 || 0; inpTp3.value = r.tp3 || 0;
+              hitungOrder();
+            });
+            btnSub.addEventListener('click', function () {
+              var px = Number(inpEntry.value || 0);
+              var lot = Math.max(1, Math.floor(Number(inpLot.value || 1)));
+              var isLim = orderMode === 'LIMIT';
+              btnSub.disabled = true; btnSub.textContent = 'Memproses order...';
+              w.T('trades.create', {
+                signalId: r.signalId || '', market: r.market, symbol: r.symbol,
+                direction: r.direction === 'WAIT' ? 'BUY' : r.direction,
+                entry: px, currentPrice: livePx, lotSize: lot,
+                sl: Number(inpSl.value || 0), tp1: Number(inpTp1.value || 0),
+                tp2: Number(inpTp2.value || 0), tp3: Number(inpTp3.value || 0),
+                isLimitOrder: isLim, tpTarget: tpTargetSel,
+                isPaperTrade: true
+              }, { sesudah: [['trades.list', {}]] }).then(function (res) {
+                tutup();
+                var sisaInfo = (res && res.paperBalance != null) ? ' Sisa kas: ' + fmtVal(res.paperBalance) : '';
+                w.UI.toast((isLim ? 'Order Auto-Buy Limit ' : 'Beli Paper Trade ') + r.symbol + ' (' + lot + ' ' + unitLabel + ') aktif!' + sisaInfo, 'ok');
+              }).catch(function (er) {
+                w.UI.toast(er.message, 'err');
+                hitungOrder();
+              });
+            });
+            hitungOrder();
+          }).catch(function (er) { w.UI.toast(er.message, 'err'); });
+        };
+
         var saveTrade = function (isPaper) {
           var r = st.lastResult; if (!r) return;
+          if (isPaper) { openPaperBuyModal(r); return; }
           var c = hitungRisiko(r);
           w.T('trades.create', {
             signalId: r.signalId || '', market: r.market, symbol: r.symbol,
             direction: r.direction === 'WAIT' ? 'BUY' : r.direction,
             entry: r.entry, lotSize: c.lotNum || 1, sl: r.sl, tp1: r.tp1, tp2: r.tp2, tp3: r.tp3,
-            isPaperTrade: isPaper
-          }).then(function () {
-            w.UI.toast(isPaper ? 'Masuk ke Paper Trading (Saldo Virtual).' : 'Setup disimpan ke Active Trades & Alert aktif.', 'ok');
+            isPaperTrade: false
+          }, { sesudah: [['trades.list', {}]] }).then(function () {
+            w.UI.toast('Setup disimpan ke Active Trades & Alert aktif.', 'ok');
           }).catch(function (er) { w.UI.toast(er.message, 'err'); });
         };
         var bReal = ctx.el.querySelector('#btn-save-real');
@@ -770,11 +983,11 @@
 
   var PageRekomendasi = {
     judul: 'Rekomendasi Saham',
-    muat: function () { return [['stocks.recommend', { market: stateRek.market, style: stateRek.style, capTier: stateRek.capTier, sector: stateRek.sector, syariahOnly: stateRek.syariahOnly }]]; },
+    muat: function () { return [['stocks.recommend', { market: stateRek.market, style: stateRek.style, capTier: 'ALL', sector: 'ALL', syariahOnly: false }]]; },
     render: function (ctx) {
-      return w.Q('stocks.recommend', { market: stateRek.market, style: stateRek.style, capTier: stateRek.capTier, sector: stateRek.sector, syariahOnly: stateRek.syariahOnly }).then(function (data) {
+      return w.Q('stocks.recommend', { market: stateRek.market, style: stateRek.style, capTier: 'ALL', sector: 'ALL', syariahOnly: false }).then(function (data) {
         if (ctx.basi()) return;
-        var items = (data && data.items) || [];
+        var rawItems = (data && data.items) || [];
         var styles = [
           { id: 'SCALPING', label: 'Scalping (M15)' },
           { id: 'DAYTRADE', label: 'Day Trade (H1)' },
@@ -793,7 +1006,19 @@
           { id: 'NANO_CAP',  label: 'Nano Cap' }
         ];
 
+        function filterRekItems() {
+          return rawItems.filter(function (it) {
+            if (stateRek.syariahOnly && !(it.is_syariah === true || String(it.is_syariah).toLowerCase() === 'true')) return false;
+            var tier = it.cap_tier || it.capTier || '';
+            if (stateRek.capTier !== 'ALL' && tier !== stateRek.capTier) return false;
+            var sec = it.sector || '';
+            if (stateRek.sector !== 'ALL' && sec !== stateRek.sector) return false;
+            return true;
+          });
+        }
+
         function drawRek() {
+          var items = filterRekItems();
           var selList = stateRek.selectedCompare;
           var isPicked = function (sym) { return selList.indexOf(sym) > -1; };
 
@@ -914,28 +1139,36 @@
           var selSt = ctx.el.querySelector('#rek-st');
           if (selSt) selSt.addEventListener('change', function () { stateRek.style = selSt.value; w.Router.muatUlang(); });
           var selTier = ctx.el.querySelector('#rek-tier');
-          if (selTier) selTier.addEventListener('change', function () { stateRek.capTier = selTier.value; w.Router.muatUlang(); });
+          if (selTier) selTier.addEventListener('change', function () { stateRek.capTier = selTier.value; drawRek(); });
           var selSec = ctx.el.querySelector('#rek-sec');
-          if (selSec) selSec.addEventListener('change', function () { stateRek.sector = selSec.value; w.Router.muatUlang(); });
+          if (selSec) selSec.addEventListener('change', function () { stateRek.sector = selSec.value; drawRek(); });
           ctx.el.querySelectorAll('[data-rvm]').forEach(function (b) {
             b.addEventListener('click', function () { stateRek.viewMode = b.getAttribute('data-rvm'); drawRek(); });
           });
           var chk = ctx.el.querySelector('#chk-syariah');
-          if (chk) chk.addEventListener('change', function () { stateRek.syariahOnly = chk.checked; w.Router.muatUlang(); });
+          if (chk) chk.addEventListener('change', function () { stateRek.syariahOnly = chk.checked; drawRek(); });
           var bScanRek = ctx.el.querySelector('#btn-scan-rek');
           if (bScanRek) bScanRek.addEventListener('click', function () {
             bScanRek.disabled = true; bScanRek.textContent = 'Memindai pasar...';
-            w.T('screener.refresh', {}, { sesudah: [['stocks.recommend', { market: stateRek.market, style: stateRek.style, capTier: stateRek.capTier, sector: stateRek.sector, syariahOnly: stateRek.syariahOnly }]] })
+            w.T('screener.refresh', {}, {
+              batasMs: 90000,
+              sesudah: [
+                ['stocks.recommend', { market: stateRek.market, style: stateRek.style, capTier: 'ALL', sector: 'ALL', syariahOnly: false }],
+                ['screener.list', { market: 'ALL', capTier: 'ALL', sector: 'ALL' }]
+              ]
+            })
               .then(function (res) {
-                w.Data.tandaiBasi('stocks.recommend');
-                w.Data.tandaiBasi('screener.list');
                 w.UI.toast('Screener diperbarui (' + (res.updated || 0) + ' data live lintas 5 tingkatan).', 'ok');
                 w.Router.muatUlang();
               })
               .catch(function (er) { w.UI.toast(er.message, 'err'); bScanRek.disabled = false; bScanRek.textContent = 'Scan Live'; });
           });
           var rst = ctx.el.querySelector('#btn-reset-rek');
-          if (rst) rst.addEventListener('click', function () { stateRek.style = 'SWING'; stateRek.capTier = 'ALL'; stateRek.sector = 'ALL'; stateRek.syariahOnly = false; w.Router.muatUlang(); });
+          if (rst) rst.addEventListener('click', function () {
+            var styleBerubah = stateRek.style !== 'SWING';
+            stateRek.style = 'SWING'; stateRek.capTier = 'ALL'; stateRek.sector = 'ALL'; stateRek.syariahOnly = false;
+            if (styleBerubah) w.Router.muatUlang(); else drawRek();
+          });
           ctx.el.querySelectorAll('[data-open-an]').forEach(function (b) {
             b.addEventListener('click', function () {
               var p = b.getAttribute('data-open-an').split('|');

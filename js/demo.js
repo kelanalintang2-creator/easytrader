@@ -821,38 +821,186 @@
 
     if (action === 'trades.list') {
       var prof = db.members.find(function (x) { return x.id === me.id; }) || db.members[0];
+      var bal = (prof && prof.paper_balance !== undefined && prof.paper_balance !== null) ? Number(prof.paper_balance) : 100000000;
+      var pTrades = db.trades.filter(function (x) { return !!x.is_paper_trade; });
+      var inv = 0, openOrdVal = 0, openOrdC = 0, unPnl = 0, relPnl = 0, openC = 0, winC = 0, lossC = 0;
+      pTrades.forEach(function (tr) {
+        var mult = tr.market === 'SAHAM_ID' ? 100 : 1;
+        var cost = Number(tr.entry_actual || 0) * Math.max(1, Number(tr.lot_size || 1)) * mult;
+        var pnl = Number(tr.pnl_amount || 0);
+        if (tr.status === 'RUNNING') {
+          if (tr.is_pending_limit) { openOrdVal += cost; openOrdC++; }
+          else { inv += cost; unPnl += pnl; openC++; }
+        } else {
+          relPnl += pnl;
+          if (tr.status === 'TP_HIT' || (tr.status === 'CLOSED' && pnl > 0)) winC++;
+          else if (tr.status === 'SL_HIT' || (tr.status === 'CLOSED' && pnl < 0)) lossC++;
+        }
+      });
+      var evTot = winC + lossC;
       return {
         ok: true,
         data: {
-          paperBalance: Number(prof ? prof.paper_balance : 100000000),
+          paperBalance: bal,
+          paperSummary: {
+            tradingBalance: bal, invested: inv, openOrdersVal: openOrdVal, openOrderCount: openOrdC, openCount: openC,
+            unrealizedPnl: unPnl, pnlPct: inv > 0 ? Number(((unPnl / inv) * 100).toFixed(2)) : 0,
+            marketValue: inv + unPnl, totalEquity: bal + openOrdVal + inv + unPnl, realizedPnl: relPnl,
+            winCount: winC, lossCount: lossC, winRate: evTot > 0 ? Math.round((winC / evTot) * 100) : 0
+          },
           realTrades: db.trades.filter(function (x) { return !x.is_paper_trade; }),
-          paperTrades: db.trades.filter(function (x) { return !!x.is_paper_trade; })
+          paperTrades: pTrades
         }
       };
     }
     if (action === 'trades.create') {
-      var nt = { id: 'TRD-' + Date.now(), user_id: me.id, signal_id: p.signalId || '', market: p.market || 'SAHAM_ID', symbol: String(p.symbol || '').toUpperCase(), direction: p.direction || 'BUY', entry_actual: Number(p.entry || 0), current_price: Number(p.entry || 0), lot_size: Number(p.lotSize || 1), sl: Number(p.sl || 0), tp1: Number(p.tp1 || 0), tp2: Number(p.tp2 || 0), tp3: Number(p.tp3 || 0), is_paper_trade: !!p.isPaperTrade, alert_active: true, status: 'RUNNING', pnl_amount: 0, pnl_pct: 0, created_at: now };
+      var entryPx = Number(p.entry || 0);
+      var lotSz = Math.max(1, Math.floor(Number(p.lotSize || 1)));
+      var mkTr = p.market || 'SAHAM_ID';
+      var isLim = !!(p.isLimitOrder || String(p.orderType || '').toUpperCase() === 'LIMIT');
+      var liveRefD = Number(p.currentPrice || 0);
+      var dirD = p.direction || 'BUY';
+      if (p.isPaperTrade && liveRefD > 0) {
+        if (dirD !== 'SELL' && entryPx < liveRefD) isLim = true;
+        else if (dirD === 'SELL' && entryPx > liveRefD) isLim = true;
+      }
+      var tpTgt = (p.tpTarget === 'TP2' || p.tpTarget === 'TP3') ? p.tpTarget : 'TP1';
+      var multTr = mkTr === 'SAHAM_ID' ? 100 : 1;
+      var orderCost = Number((entryPx * lotSz * multTr).toFixed(2));
+      var profC = db.members.find(function (x) { return x.id === me.id; }) || db.members[0];
+      if (p.isPaperTrade && profC) {
+        var balC = Number(profC.paper_balance != null ? profC.paper_balance : 100000000);
+        if (orderCost > balC) return { ok: false, error: { code: 'VALIDATION', message: 'Saldo Trading Balance tidak mencukupi.' } };
+        profC.paper_balance = Number((balC - orderCost).toFixed(2));
+      }
+      var curPxC = isLim && Number(p.currentPrice || 0) > 0 ? Number(p.currentPrice) : entryPx;
+      var nt = { id: 'TRD-' + Date.now(), user_id: me.id, signal_id: p.signalId || '', market: mkTr, symbol: String(p.symbol || '').toUpperCase(), direction: p.direction || 'BUY', entry_actual: entryPx, current_price: curPxC, lot_size: lotSz, sl: Number(p.sl || 0), tp1: Number(p.tp1 || 0), tp2: Number(p.tp2 || 0), tp3: Number(p.tp3 || 0), is_paper_trade: !!p.isPaperTrade, is_pending_limit: isLim, tp_target: tpTgt, alert_active: true, status: 'RUNNING', pnl_amount: 0, pnl_pct: 0, created_at: now };
       db.trades.unshift(nt);
       saveDB(db);
-      return { ok: true, data: nt };
+      return { ok: true, data: Object.assign({}, nt, { orderCost: orderCost, paperBalance: profC ? profC.paper_balance : null }) };
+    }
+    if (action === 'trades.update') {
+      var uObj = db.trades.find(function (x) { return x.id === p.id; });
+      if (!uObj || uObj.status !== 'RUNNING') return { ok: false, error: { code: 'VALIDATION', message: 'Posisi tidak ditemukan atau sudah ditutup.' } };
+      var profU = db.members.find(function (x) { return x.id === me.id; }) || db.members[0];
+      var multU = uObj.market === 'SAHAM_ID' ? 100 : 1;
+      var oldCostU = Number(uObj.entry_actual || 0) * Math.max(1, Number(uObj.lot_size || 1)) * multU;
+      var newEntryU = p.entry != null && Number(p.entry) > 0 ? Number(p.entry) : Number(uObj.entry_actual || 0);
+      var newLotU = p.lotSize != null ? Math.max(1, Math.floor(Number(p.lotSize))) : Math.max(1, Number(uObj.lot_size || 1));
+      var newCostU = newEntryU * newLotU * multU;
+      var deltaU = Number((newCostU - oldCostU).toFixed(2));
+      if (uObj.is_paper_trade && profU) {
+        var balU = Number(profU.paper_balance != null ? profU.paper_balance : 100000000);
+        if (deltaU > balU) return { ok: false, error: { code: 'VALIDATION', message: 'Saldo Trading Balance tidak cukup untuk menambah lot.' } };
+        profU.paper_balance = Number((balU - deltaU).toFixed(2));
+      }
+      uObj.entry_actual = newEntryU;
+      uObj.lot_size = newLotU;
+      if (p.sl != null) uObj.sl = Math.max(0, Number(p.sl));
+      if (p.tp1 != null) uObj.tp1 = Math.max(0, Number(p.tp1));
+      if (p.tp2 != null) uObj.tp2 = Math.max(0, Number(p.tp2));
+      if (p.tp3 != null) uObj.tp3 = Math.max(0, Number(p.tp3));
+      if (p.tpTarget === 'TP1' || p.tpTarget === 'TP2' || p.tpTarget === 'TP3') uObj.tp_target = p.tpTarget;
+      var diffU = uObj.direction === 'SELL' ? (newEntryU - Number(uObj.current_price || newEntryU)) : (Number(uObj.current_price || newEntryU) - newEntryU);
+      uObj.pnl_amount = uObj.is_pending_limit ? 0 : Number((diffU * newLotU * multU).toFixed(2));
+      uObj.pnl_pct = (!uObj.is_pending_limit && newEntryU > 0) ? Number(((diffU / newEntryU) * 100).toFixed(2)) : 0;
+      saveDB(db);
+      return { ok: true, data: Object.assign({}, uObj, { paperBalance: profU ? profU.paper_balance : null }) };
+    }
+    if (action === 'trades.refreshPrices') {
+      var profRf = db.members.find(function (x) { return x.id === me.id; }) || db.members[0];
+      var evs = [];
+      var upd = 0;
+      db.trades.forEach(function (tr) {
+        if (tr.status !== 'RUNNING') return;
+        var live = BASE_PRICE[tr.symbol] || tr.current_price || tr.entry_actual;
+        var multR = tr.market === 'SAHAM_ID' ? 100 : 1;
+        var lotR = Math.max(1, Number(tr.lot_size || 1));
+        var entryR = Number(tr.entry_actual || 0);
+        var costR = entryR * lotR * multR;
+        if (tr.is_pending_limit) {
+          tr.current_price = live;
+          if (live <= entryR) {
+            tr.is_pending_limit = false;
+            evs.push({ event: 'LIMIT_FILLED', id: tr.id, symbol: tr.symbol, price: live, lot: lotR });
+          }
+          upd++;
+          return;
+        }
+        var tpTgtPx = tr.tp_target === 'TP3' && tr.tp3 > 0 ? tr.tp3 : (tr.tp_target === 'TP2' && tr.tp2 > 0 ? tr.tp2 : tr.tp1);
+        var diffR = tr.direction === 'SELL' ? (entryR - live) : (live - entryR);
+        var pnlR = Number((diffR * lotR * multR).toFixed(2));
+        tr.current_price = live;
+        tr.pnl_amount = pnlR;
+        tr.pnl_pct = entryR > 0 ? Number(((diffR / entryR) * 100).toFixed(2)) : 0;
+        var hit = '';
+        if (tr.sl > 0 && live <= tr.sl) hit = 'SL_HIT';
+        else if (tpTgtPx > 0 && live >= tpTgtPx) hit = 'TP_HIT';
+        if (hit) {
+          tr.status = hit;
+          tr.closed_at = now;
+          if (tr.is_paper_trade && profRf) profRf.paper_balance = Number((Number(profRf.paper_balance || 0) + Math.max(0, costR + pnlR)).toFixed(2));
+          evs.push({ event: hit, id: tr.id, symbol: tr.symbol, price: live, pnl: pnlR, pnlPct: tr.pnl_pct });
+        }
+        upd++;
+      });
+      saveDB(db);
+      return { ok: true, data: { updated: upd, events: evs, paperBalance: profRf ? profRf.paper_balance : 100000000 } };
     }
     if (action === 'trades.close') {
       var tObj = db.trades.find(function (x) { return x.id === p.id; });
-      if (tObj) {
+      var profCl = db.members.find(function (x) { return x.id === me.id; }) || db.members[0];
+      if (tObj && tObj.status === 'RUNNING') {
+        var clPx = tObj.is_pending_limit ? Number(tObj.entry_actual || 0) : Number(p.closePrice || tObj.current_price || tObj.entry_actual);
+        var multCl = tObj.market === 'SAHAM_ID' ? 100 : 1;
+        var costCl = Number(tObj.entry_actual || 0) * Math.max(1, Number(tObj.lot_size || 1)) * multCl;
+        var diffCl = tObj.is_pending_limit ? 0 : (tObj.direction === 'SELL' ? (Number(tObj.entry_actual) - clPx) : (clPx - Number(tObj.entry_actual)));
+        var pnlCl = Number((diffCl * Math.max(1, Number(tObj.lot_size || 1)) * multCl).toFixed(2));
+        tObj.is_pending_limit = false;
+        tObj.current_price = clPx;
+        tObj.pnl_amount = pnlCl;
+        tObj.pnl_pct = (!tObj.is_pending_limit && Number(tObj.entry_actual) > 0) ? Number(((diffCl / Number(tObj.entry_actual)) * 100).toFixed(2)) : 0;
         tObj.status = 'CLOSED';
         tObj.closed_at = now;
-        if (tObj.is_paper_trade && db.members[0]) db.members[0].paper_balance += Number(tObj.pnl_amount || 0);
+        if (tObj.is_paper_trade && profCl) {
+          profCl.paper_balance = Number((Number(profCl.paper_balance || 0) + Math.max(0, costCl + pnlCl)).toFixed(2));
+        }
         saveDB(db);
       }
-      return { ok: true, data: { id: p.id, status: 'CLOSED' } };
+      return { ok: true, data: { id: p.id, status: 'CLOSED', paperBalance: profCl ? profCl.paper_balance : null } };
     }
     if (action === 'paper.reset') {
-      if (db.members[0]) db.members[0].paper_balance = 100000000;
+      var amtR = Number(p && p.amount ? p.amount : 100000000);
+      if (isNaN(amtR) || amtR < 100000) amtR = 100000000;
+      amtR = Math.round(amtR);
+      var profR = db.members.find(function (x) { return x.id === me.id; }) || db.members[0];
+      var terpakaiR = 0;
+      if (p && p.clearPositions) {
+        db.trades = db.trades.filter(function (x) { return !(x.is_paper_trade && x.status === 'RUNNING'); });
+      } else {
+        db.trades.forEach(function (x) {
+          if (x.is_paper_trade && x.status === 'RUNNING') {
+            var multR2 = x.market === 'SAHAM_ID' ? 100 : 1;
+            terpakaiR += Number(x.entry_actual || 0) * Math.max(1, Number(x.lot_size || 1)) * multR2;
+          }
+        });
+      }
+      var kasR = Math.max(0, Number((amtR - terpakaiR).toFixed(2)));
+      if (profR) profR.paper_balance = kasR;
       saveDB(db);
-      return { ok: true, data: { paperBalance: 100000000 } };
+      return { ok: true, data: { paperBalance: kasR, modalAwal: amtR, terpakai: terpakaiR } };
     }
     if (action === 'trades.delete') {
       var delIds = Array.isArray(p.ids) ? p.ids : (p.id ? [p.id] : []);
+      var profD = db.members.find(function (x) { return x.id === me.id; }) || db.members[0];
+      var refundD = 0;
+      db.trades.forEach(function (x) {
+        if (delIds.indexOf(x.id) > -1 && x.is_paper_trade && x.status === 'RUNNING') {
+          var multD = x.market === 'SAHAM_ID' ? 100 : 1;
+          refundD += Number(x.entry_actual || 0) * Math.max(1, Number(x.lot_size || 1)) * multD;
+        }
+      });
+      if (profD && refundD > 0) profD.paper_balance = Number((Number(profD.paper_balance || 0) + refundD).toFixed(2));
       var beforeLen = db.trades.length;
       db.trades = db.trades.filter(function (x) { return delIds.indexOf(x.id) < 0; });
       saveDB(db);

@@ -39,12 +39,12 @@
 
   var PageSignalHarian = {
     judul: 'Signal Harian',
-    muat: function () { return [['screener.list', { market: stateScr.market, capTier: stateScr.capTier, sector: stateScr.sector }]]; },
+    muat: function () { return [['screener.list', { market: 'ALL', capTier: 'ALL', sector: 'ALL' }]]; },
     render: function (ctx) {
-      return w.Q('screener.list', { market: stateScr.market, capTier: stateScr.capTier, sector: stateScr.sector }).then(function (data) {
+      return w.Q('screener.list', { market: 'ALL', capTier: 'ALL', sector: 'ALL' }).then(function (data) {
         if (ctx.basi()) return;
         var topCoins = (data && data.topCoins) || [];
-        var items = (data && data.items) || [];
+        var rawItems = (data && data.items) || [];
         var filters = [
           { id: 'ALL', label: 'Semua Market' },
           { id: 'SAHAM_ID', label: 'Saham ID' },
@@ -61,9 +61,21 @@
           { id: 'MICRO_CAP', label: 'Micro Cap' },
           { id: 'NANO_CAP', label: 'Nano Cap' }
         ];
-        var showTier = stateScr.market === 'ALL' || stateScr.market === 'SAHAM_ID' || stateScr.market === 'SAHAM_AS';
+
+        function filterScrItems() {
+          var showT = stateScr.market === 'ALL' || stateScr.market === 'SAHAM_ID' || stateScr.market === 'SAHAM_AS';
+          return rawItems.filter(function (it) {
+            if (stateScr.market !== 'ALL' && it.market !== stateScr.market) return false;
+            var isStock = it.market === 'SAHAM_ID' || it.market === 'SAHAM_AS';
+            if (showT && stateScr.capTier !== 'ALL' && isStock && (it.cap_tier || it.capTier || '') !== stateScr.capTier) return false;
+            if (showT && stateScr.sector !== 'ALL' && isStock && (it.sector || '') !== stateScr.sector) return false;
+            return true;
+          });
+        }
 
         function drawScr() {
+          var showTier = stateScr.market === 'ALL' || stateScr.market === 'SAHAM_ID' || stateScr.market === 'SAHAM_AS';
+          var items = filterScrItems();
           var selList = stateScr.selectedCompare;
           var isPicked = function (mk, sym) { return stateScr.selectedMarket === mk && selList.indexOf(sym) > -1; };
 
@@ -102,7 +114,7 @@
                 '</select></div>' : '') +
               '</div>' +
               (items.length === 0
-                ? '<div class="empty-state"><p>Belum ada setup harian untuk filter ini. Klik Scan Pasar Live untuk menarik data terbaru.</p></div>'
+                ? '<div class="empty-state"><p>Belum ada setup harian untuk kombinasi filter ini. Ubah filter atau klik Scan Pasar Live untuk data terbaru.</p><button type="button" class="btn btn-calm btn-sm" id="btn-reset-scr">Reset Filter</button></div>'
                 : stateScr.viewMode === 'list'
                   ? '<div class="table-wrap"><table class="tbl"><thead><tr><th>Emiten</th><th>Market</th><th>Arah / Gaya</th><th>Tingkatan</th><th>Grade</th><th>Entry</th><th>TP1</th><th>Aksi</th></tr></thead><tbody>' +
                       items.map(function (it) {
@@ -155,21 +167,27 @@
           var bScanH = ctx.el.querySelector('#btn-scan-harian');
           if (bScanH) bScanH.addEventListener('click', function () {
             bScanH.disabled = true; bScanH.textContent = 'Memindai...';
-            w.T('screener.refresh', {}, { sesudah: [['screener.list', { market: stateScr.market, capTier: stateScr.capTier, sector: stateScr.sector }]] })
+            w.T('screener.refresh', {}, {
+              batasMs: 90000,
+              sesudah: [
+                ['screener.list', { market: 'ALL', capTier: 'ALL', sector: 'ALL' }],
+                ['stocks.recommend', { market: 'SAHAM_ID', style: 'SWING', capTier: 'ALL', sector: 'ALL', syariahOnly: false }]
+              ]
+            })
               .then(function (r) {
-                w.Data.tandaiBasi('screener.list');
-                w.Data.tandaiBasi('stocks.recommend');
                 w.UI.toast('Signal harian diperbarui (' + (r.updated || 0) + ' data).', 'ok');
                 w.Router.muatUlang();
               })
               .catch(function (er) { w.UI.toast(er.message, 'err'); bScanH.disabled = false; bScanH.textContent = 'Scan Pasar Live'; });
           });
+          var bRstScr = ctx.el.querySelector('#btn-reset-scr');
+          if (bRstScr) bRstScr.addEventListener('click', function () { stateScr.market = 'ALL'; stateScr.capTier = 'ALL'; stateScr.sector = 'ALL'; drawScr(); });
           var sMk = ctx.el.querySelector('#scr-mk');
-          if (sMk) sMk.addEventListener('change', function () { stateScr.market = sMk.value; w.Router.muatUlang(); });
+          if (sMk) sMk.addEventListener('change', function () { stateScr.market = sMk.value; drawScr(); });
           var sTier = ctx.el.querySelector('#scr-tier');
-          if (sTier) sTier.addEventListener('change', function () { stateScr.capTier = sTier.value; w.Router.muatUlang(); });
+          if (sTier) sTier.addEventListener('change', function () { stateScr.capTier = sTier.value; drawScr(); });
           var selScrSec = ctx.el.querySelector('#scr-sec');
-          if (selScrSec) selScrSec.addEventListener('change', function () { stateScr.sector = selScrSec.value; w.Router.muatUlang(); });
+          if (selScrSec) selScrSec.addEventListener('change', function () { stateScr.sector = selScrSec.value; drawScr(); });
           ctx.el.querySelectorAll('[data-svm]').forEach(function (b) {
             b.addEventListener('click', function () { stateScr.viewMode = b.getAttribute('data-svm'); drawScr(); });
           });
@@ -228,7 +246,51 @@
   // ==========================================================================
   // HALAMAN 7: ACTIVE TRADES, PAPER TRADING, RIWAYAT & WATCHLIST
   // ==========================================================================
-  var statePort = { tab: 'active', search: '', outcomeFilter: 'ALL', selTrades: {}, selHist: {} };
+  var statePort = { tab: 'active', paperSub: 'open', search: '', outcomeFilter: 'ALL', selTrades: {}, selHist: {} };
+
+  function fmtNumId(n) {
+    var v = Number(n || 0);
+    return (v < 0 ? '-' : '') + Math.round(Math.abs(v)).toLocaleString('id-ID');
+  }
+
+  function isPendingLimitTr(tr) {
+    return !!(tr && (tr.is_pending_limit || String(tr.signal_id || '').indexOf('LIMIT_PENDING|') > -1));
+  }
+
+  function tpTargetTr(tr) {
+    if (tr && (tr.tp_target === 'TP2' || tr.tp_target === 'TP3')) return tr.tp_target;
+    var m = String((tr && tr.signal_id) || '').match(/TP_TGT:(TP[123])/);
+    return m ? m[1] : 'TP1';
+  }
+
+  function hitungSummaryPaperLokal(paperTrades, paperBalance) {
+    var bal = paperBalance != null ? Number(paperBalance) : 100000000;
+    var inv = 0, openOrdVal = 0, openOrdC = 0, unPnl = 0, relPnl = 0, openC = 0, winC = 0, lossC = 0;
+    (paperTrades || []).forEach(function (tr) {
+      var mult = tr.market === 'SAHAM_ID' ? 100 : 1;
+      var lot = Math.max(1, Number(tr.lot_size || 1));
+      var entry = Number(tr.entry_actual || 0);
+      var cur = Number(tr.current_price || entry);
+      var cost = entry * lot * mult;
+      var diff = tr.direction === 'SELL' ? (entry - cur) : (cur - entry);
+      var pnl = (tr.pnl_amount != null && tr.pnl_amount !== '') ? Number(tr.pnl_amount) : (diff * lot * mult);
+      if (tr.status === 'RUNNING') {
+        if (isPendingLimitTr(tr)) { openOrdVal += cost; openOrdC++; }
+        else { inv += cost; unPnl += pnl; openC++; }
+      } else {
+        relPnl += pnl;
+        if (tr.status === 'TP_HIT' || (tr.status === 'CLOSED' && pnl > 0)) winC++;
+        else if (tr.status === 'SL_HIT' || (tr.status === 'CLOSED' && pnl < 0)) lossC++;
+      }
+    });
+    var evTot = winC + lossC;
+    return {
+      tradingBalance: bal, invested: inv, openOrdersVal: openOrdVal, openOrderCount: openOrdC, openCount: openC,
+      unrealizedPnl: unPnl, pnlPct: inv > 0 ? Number(((unPnl / inv) * 100).toFixed(2)) : 0,
+      marketValue: inv + unPnl, totalEquity: bal + openOrdVal + inv + unPnl, realizedPnl: relPnl,
+      winCount: winC, lossCount: lossC, winRate: evTot > 0 ? Math.round((winC / evTot) * 100) : 0
+    };
+  }
 
   var PagePortfolio = {
     judul: 'Active Trades, Price Alert & Riwayat',
@@ -274,18 +336,116 @@
               '</div>' +
             '</section>' +
 
-            (t === 'paper' ? (
-              '<section class="card card-soft row-between">' +
-                '<div class="stack-sm"><span class="badge badge-indigo">Saldo Virtual Paper Trading</span><strong class="price-hero num">Rp' + Number(trData.paperBalance || 100000000).toLocaleString('id-ID') + '</strong><span class="muted">Berlatih disiplin eksekusi sinyal tanpa risiko uang asli.</span></div>' +
-                '<button type="button" class="btn" id="btn-reset-paper">' + w.ikon('refresh', 15) + '<span>Reset Saldo ke Rp100 Jt</span></button>' +
-              '</section>'
-            ) : '') +
+            (t === 'paper' ? (function () {
+              var pSum = trData.paperSummary || hitungSummaryPaperLokal(trData.paperTrades, trData.paperBalance);
+              var isProf = Number(pSum.unrealizedPnl || 0) >= 0;
+              var relProf = Number(pSum.realizedPnl || 0) >= 0;
+              var pListAll = trData.paperTrades || [];
+              var pRunning = pListAll.filter(function (x) { return x.status === 'RUNNING' && !isPendingLimitTr(x); });
+              var pPending = pListAll.filter(function (x) { return x.status === 'RUNNING' && isPendingLimitTr(x); });
+              var pClosed = pListAll.filter(function (x) { return x.status !== 'RUNNING'; });
+              var pShown = statePort.paperSub === 'closed' ? pClosed : (statePort.paperSub === 'pending' ? pPending : pRunning);
+              var selPIds = pShown.map(function (x) { return x.id; }).filter(function (id) { return !!statePort.selTrades[id]; });
+              var allPChecked = pShown.length > 0 && selPIds.length === pShown.length;
+              var openValDisp = pSum.openOrdersVal != null ? pSum.openOrdersVal : 0;
 
-            ((t === 'active' || t === 'paper') ? (function () {
+              return '<section class="pf-summary-card stack">' +
+                  '<div class="row-between">' +
+                    '<div class="tabs" role="tablist" aria-label="Submenu Paper Trade">' +
+                      '<button type="button" class="tab-btn" data-psub="open" aria-selected="' + (statePort.paperSub === 'open') + '">Portofolio (' + pRunning.length + ')</button>' +
+                      '<button type="button" class="tab-btn" data-psub="pending" aria-selected="' + (statePort.paperSub === 'pending') + '">Order Antre (' + pPending.length + ')</button>' +
+                      '<button type="button" class="tab-btn" data-psub="closed" aria-selected="' + (statePort.paperSub === 'closed') + '">Riwayat Jual (' + pClosed.length + ')</button>' +
+                    '</div>' +
+                    '<div class="row">' +
+                      '<button type="button" class="btn btn-sm" id="btn-set-modal">' + w.ikon('refresh', 14) + '<span>Atur Modal</span></button>' +
+                      '<a href="#/analisa" class="btn btn-primary btn-sm">+ Beli Saham</a>' +
+                    '</div>' +
+                  '</div>' +
+
+                  '<div class="pf-metrics-grid">' +
+                    '<div class="pf-metric"><strong class="pf-metric-val num">' + fmtNumId(pSum.tradingBalance) + '</strong><span class="pf-metric-lbl">Trading Balance</span></div>' +
+                    '<div class="pf-metric pf-metric-mid"><strong class="pf-metric-val num">' + fmtNumId(pSum.invested) + '</strong><span class="pf-metric-lbl">Invested</span></div>' +
+                    '<div class="pf-metric pf-metric-end"><strong class="pf-metric-val num">' + fmtNumId(openValDisp) + '</strong><span class="pf-metric-lbl">Open' + (pPending.length ? ' (' + pPending.length + ')' : '') + '</span></div>' +
+                    '<div class="pf-metric"><strong class="pf-metric-val num ' + (isProf ? 'text-bull' : 'text-bear') + '">' + (isProf && pSum.unrealizedPnl > 0 ? '+' : '') + fmtNumId(pSum.unrealizedPnl) + '</strong><span class="pf-metric-lbl">P&amp;L</span></div>' +
+                    '<div class="pf-metric pf-metric-mid"><strong class="pf-metric-val num ' + (isProf ? 'text-bull' : 'text-bear') + '">' + (isProf && pSum.pnlPct > 0 ? '+' : '') + Number(pSum.pnlPct || 0).toFixed(2) + '%</strong><span class="pf-metric-lbl">' + (isProf ? 'Profit' : 'Loss') + '</span></div>' +
+                    '<div class="pf-metric pf-metric-end"><strong class="pf-metric-val num">' + fmtNumId(pSum.totalEquity) + '</strong><span class="pf-metric-lbl">Total Equity</span></div>' +
+                  '</div>' +
+
+                  '<div class="pf-perf-bar">' +
+                    '<div class="row" style="gap:12px">' +
+                      '<span class="muted" style="font-size:12.5px">Realized P&amp;L: <strong class="num ' + (relProf ? 'text-bull' : 'text-bear') + '">' + (relProf && pSum.realizedPnl > 0 ? '+' : '') + 'Rp' + fmtNumId(pSum.realizedPnl) + '</strong></span>' +
+                      ((pSum.winCount || pSum.lossCount) ? '<span class="badge badge-muted num">' + (pSum.winCount || 0) + ' TP · ' + (pSum.lossCount || 0) + ' SL · WR ' + (pSum.winRate || 0) + '%</span>' : '') +
+                      '<span class="live-pill"><span class="live-dot"></span><span>Auto-Buy &amp; Auto-SL/TP Aktif</span></span>' +
+                    '</div>' +
+                    '<button type="button" class="btn btn-sm" id="btn-reset-paper">Reset Rp100 Jt</button>' +
+                  '</div>' +
+                '</section>' +
+
+                (pShown.length === 0
+                  ? '<section class="card empty-state"><p>' + (statePort.paperSub === 'closed' ? 'Belum ada riwayat jual Paper Trade (Auto-TP, Auto-SL, maupun Jual Manual).' : (statePort.paperSub === 'pending' ? 'Tidak ada order Auto-Buy Limit yang sedang antre. Buka Analisa Sendiri -> Paper Trade -> pilih tab Auto-Buy (Antre Limit).' : 'Portofolio Paper Trade masih kosong. Buka Analisa Sendiri lalu klik Paper Trade untuk simulasi beli saham sesuai jumlah lot.')) + '</p><a href="#/analisa" class="btn btn-primary">Cari &amp; Beli Saham</a></section>'
+                  : '<section class="card row-between" style="padding:10px 14px">' +
+                      '<label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="chk-all-trades"' + (allPChecked ? ' checked' : '') + '><span style="font-size:13px;font-weight:600">Pilih Semua (' + pShown.length + ')</span></label>' +
+                      (selPIds.length ? '<button type="button" class="btn btn-sm btn-danger-ghost" id="btn-del-trades-bulk">' + w.ikon('trash', 14) + '<span>Hapus Terpilih (' + selPIds.length + ')</span></button>' : '<span class="muted" style="font-size:12px">Hapus posisi aktif/antre otomatis mengembalikan modal ke Trading Balance</span>') +
+                    '</section>' +
+                    '<section class="card pf-list">' + pShown.map(function (tr) {
+                      var cur = tr.market === 'SAHAM_ID' ? 'IDR' : 'USD';
+                      var mult = tr.market === 'SAHAM_ID' ? 100 : 1;
+                      var lot = Math.max(1, Number(tr.lot_size || 1));
+                      var invested = Number(tr.entry_actual || 0) * lot * mult;
+                      var pnl = Number(tr.pnl_amount || 0);
+                      var pnlPct = Number(tr.pnl_pct || 0);
+                      var pos = pnl >= 0;
+                      var isPend = tr.status === 'RUNNING' && isPendingLimitTr(tr);
+                      var tpTgt = tpTargetTr(tr);
+                      var tpShowVal = tpTgt === 'TP3' && tr.tp3 > 0 ? tr.tp3 : (tpTgt === 'TP2' && tr.tp2 > 0 ? tr.tp2 : tr.tp1);
+                      var stBadge = isPend
+                        ? '<span class="badge badge-warn" style="font-size:10.5px">Antre Auto-Buy · ' + lot + (tr.market === 'SAHAM_ID' ? ' Lot' : ' Unit') + '</span>'
+                        : tr.status === 'RUNNING'
+                          ? '<span class="badge badge-indigo" style="font-size:10.5px">' + lot + (tr.market === 'SAHAM_ID' ? ' Lot' : ' Unit') + '</span>'
+                          : tr.status === 'TP_HIT'
+                            ? '<span class="badge badge-bull" style="font-size:10.5px">TP HIT · Untung</span>'
+                            : tr.status === 'SL_HIT'
+                              ? '<span class="badge badge-bear" style="font-size:10.5px">SL HIT · Rugi</span>'
+                              : '<span class="badge badge-muted" style="font-size:10.5px">Jual Manual</span>';
+                      return '<article class="pf-row">' +
+                        '<div class="pf-row-main">' +
+                          '<div class="pf-col-sym">' +
+                            '<input type="checkbox" data-chk-tr="' + esc(tr.id) + '"' + (statePort.selTrades[tr.id] ? ' checked' : '') + ' aria-label="Pilih ' + esc(tr.symbol) + '">' +
+                            '<span class="pf-avatar">' + esc(tr.symbol.slice(0, 4)) + '</span>' +
+                            '<div>' +
+                              '<div class="row" style="gap:6px"><strong class="pf-sym">' + esc(tr.symbol) + '</strong>' + stBadge + '</div>' +
+                              '<div class="pf-sub-val num">' + fmtNumId(invested) + '</div>' +
+                              '<div class="pf-sub-lbl">' + (isPend ? 'Open Limit' : 'Invested') + '</div>' +
+                            '</div>' +
+                          '</div>' +
+                          (isPend
+                            ? '<div class="pf-col-pnl"><div class="pf-sub-val num">' + w.ChartUI.fmtPx(tr.entry_actual, cur) + '</div><div class="pf-sub-lbl">Target Buy</div></div>' +
+                              '<div class="pf-col-pct"><div class="pf-sub-val num">' + w.ChartUI.fmtPx(tr.current_price || tr.entry_actual, cur) + '</div><div class="pf-sub-lbl">Harga Live</div></div>'
+                            : '<div class="pf-col-pnl"><div class="pf-sub-val num ' + (pos ? 'text-bull' : 'text-bear') + '">' + (pos && pnl > 0 ? '+' : '') + fmtNumId(pnl) + '</div><div class="pf-sub-lbl">P&amp;L</div></div>' +
+                              '<div class="pf-col-pct"><div class="pf-sub-val num ' + (pos ? 'text-bull' : 'text-bear') + '">' + (pos && pnlPct > 0 ? '+' : '') + pnlPct.toFixed(2) + '%</div><div class="pf-sub-lbl">' + (pos ? 'Profit' : 'Loss') + '</div></div>') +
+                        '</div>' +
+                        '<div class="pf-row-foot">' +
+                          '<div class="row num" style="font-size:12px;gap:10px">' +
+                            '<span>' + (isPend ? 'Limit' : 'Avg') + ' <b>' + w.ChartUI.fmtPx(tr.entry_actual, cur) + '</b></span>' +
+                            '<span>' + (tr.status === 'RUNNING' ? 'Live' : 'Jual') + ' <b>' + w.ChartUI.fmtPx(tr.current_price || tr.entry_actual, cur) + '</b></span>' +
+                            '<span class="text-bear">Auto-SL <b>' + w.ChartUI.fmtPx(tr.sl, cur) + '</b></span>' +
+                            '<span class="text-bull">Auto-' + tpTgt + ' <b>' + w.ChartUI.fmtPx(tpShowVal, cur) + '</b></span>' +
+                          '</div>' +
+                          '<div class="row">' +
+                            (tr.status === 'RUNNING' ? '<button type="button" class="btn btn-sm" data-edit-tr="' + esc(tr.id) + '">Edit</button>' : '') +
+                            (tr.status === 'RUNNING' ? '<button type="button" class="btn btn-calm btn-sm" data-close-tr="' + esc(tr.id) + '">' + (isPend ? 'Batalkan' : 'Jual / Tutup') + '</button>' : '<span class="muted" style="font-size:11.5px">' + esc(String(tr.closed_at || '').slice(0, 16)) + '</span>') +
+                            '<button type="button" class="btn btn-sm btn-danger-ghost" data-del-tr="' + esc(tr.id) + '" aria-label="Hapus posisi">' + w.ikon('trash', 14) + '</button>' +
+                          '</div>' +
+                        '</div>' +
+                      '</article>';
+                    }).join('') + '</section>');
+            })() : '') +
+
+            (t === 'active' ? (function () {
               var selTrIds = listTrades.map(function (x) { return x.id; }).filter(function (id) { return !!statePort.selTrades[id]; });
               var allTrChecked = listTrades.length > 0 && selTrIds.length === listTrades.length;
               if (listTrades.length === 0) {
-                return '<section class="card empty-state"><p>Belum ada posisi ' + (t === 'paper' ? 'Paper Trading' : 'Active Trade') + '. Buka Analisa Sendiri lalu klik Ikuti Setup.</p><a href="#/analisa" class="btn btn-primary">Mulai Analisa</a></section>';
+                return '<section class="card empty-state"><p>Belum ada posisi Active Trade. Buka Analisa Sendiri lalu klik Ikuti Setup.</p><a href="#/analisa" class="btn btn-primary">Mulai Analisa</a></section>';
               }
               return '<section class="card row-between" style="padding:10px 14px">' +
                   '<label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="chk-all-trades"' + (allTrChecked ? ' checked' : '') + '><span style="font-size:13px;font-weight:600">Pilih Semua (' + listTrades.length + ')</span></label>' +
@@ -433,8 +593,15 @@
           if (bUpdTr) bUpdTr.addEventListener('click', function () {
             bUpdTr.disabled = true; bUpdTr.textContent = 'Memperbarui...';
             w.T('trades.refreshPrices', {}, { sesudah: [['trades.list', {}]] }).then(function (r) {
-              w.UI.toast('Harga & PnL ' + (r.updated || 0) + ' posisi diperbarui.', 'ok'); w.Router.muatUlang();
-            }).catch(function (er) { w.UI.toast(er.message, 'err'); bUpdTr.disabled = false; });
+              var evs = (r && r.events) || [];
+              if (evs.length) {
+                if (w.LiveFeed && w.LiveFeed.playAlarmSound) w.LiveFeed.playAlarmSound();
+                w.UI.toast('Harga diperbarui (' + (r.updated || 0) + ' posisi) · ' + evs.length + ' order Auto-Buy / Auto-SL / Auto-TP tereksekusi!', 'ok');
+              } else {
+                w.UI.toast('Harga & PnL ' + (r.updated || 0) + ' posisi diperbarui.', 'ok');
+              }
+              w.Router.muatUlang();
+            }).catch(function (er) { w.UI.toast(er.message, 'err'); bUpdTr.disabled = false; bUpdTr.textContent = 'Update Harga Live'; });
           });
           var bEvalH = ctx.el.querySelector('#btn-eval-hist');
           if (bEvalH) bEvalH.addEventListener('click', function () {
@@ -443,23 +610,182 @@
               w.UI.toast('Evaluasi sinyal OPEN terhadap harga pasar selesai.', 'ok'); w.Router.muatUlang();
             }).catch(function (er) { w.UI.toast(er.message, 'err'); bEvalH.disabled = false; });
           });
+          ctx.el.querySelectorAll('[data-psub]').forEach(function (b) {
+            b.addEventListener('click', function () { statePort.paperSub = b.getAttribute('data-psub'); statePort.selTrades = {}; draw(); });
+          });
           var rp = ctx.el.querySelector('#btn-reset-paper');
           if (rp) rp.addEventListener('click', function () {
-            w.T('paper.reset', {}, { sesudah: [['trades.list', {}]] }).then(function () {
-              w.UI.toast('Saldo Paper Trading direset ke Rp100.000.000.', 'ok'); w.Router.muatUlang();
+            w.T('paper.reset', { amount: 100000000, clearPositions: false }, { sesudah: [['trades.list', {}]] }).then(function (r) {
+              var kasBaru = (r && r.paperBalance != null) ? r.paperBalance : 100000000;
+              w.UI.toast('Modal awal disinkronkan ke Rp100.000.000 (Trading Balance: Rp' + fmtNumId(kasBaru) + ').', 'ok');
+              w.Router.muatUlang();
+            }).catch(function (er) { w.UI.toast(er.message, 'err'); });
+          });
+          var bSetModal = ctx.el.querySelector('#btn-set-modal');
+          if (bSetModal) bSetModal.addEventListener('click', function () {
+            var oldM = document.getElementById('et-modal-cap');
+            if (oldM) oldM.remove();
+            var curSum = trData.paperSummary || hitungSummaryPaperLokal(trData.paperTrades, trData.paperBalance);
+            var curModalAwal = Math.round((curSum.tradingBalance || 0) + (curSum.invested || 0) + (curSum.openOrdersVal || 0)) || 100000000;
+            var m = document.createElement('div');
+            m.id = 'et-modal-cap';
+            m.className = 'drp-backdrop';
+            m.setAttribute('role', 'dialog');
+            m.setAttribute('aria-modal', 'true');
+            m.innerHTML =
+              '<div class="drp-sheet pt-sheet">' +
+                '<div class="drp-handle"></div>' +
+                '<h2 class="drp-title">Atur Modal Awal Paper Trade</h2>' +
+                '<div class="row" style="justify-content:center;flex-wrap:wrap">' +
+                  '<button type="button" class="pt-chip" data-cap-v="10000000">Rp10 Jt</button>' +
+                  '<button type="button" class="pt-chip" data-cap-v="25000000">Rp25 Jt</button>' +
+                  '<button type="button" class="pt-chip" data-cap-v="50000000">Rp50 Jt</button>' +
+                  '<button type="button" class="pt-chip" data-cap-v="100000000">Rp100 Jt</button>' +
+                '</div>' +
+                '<div class="field"><label for="cap-inp">Nominal Modal Awal (Rp)</label><input id="cap-inp" class="input num" type="number" min="100000" step="100000" value="' + curModalAwal + '"><span class="muted" style="font-size:11.5px">Jika posisi aktif tidak dikosongkan, Trading Balance otomatis dihitung = Modal Awal dikurangi dana Invested &amp; Open.</span></div>' +
+                '<label class="row" style="gap:8px;cursor:pointer;font-size:13px"><input type="checkbox" id="cap-clr"><span>Sekaligus kosongkan seluruh posisi aktif &amp; antre Paper Trade</span></label>' +
+                '<div class="row"><button type="button" class="btn" id="cap-cancel" style="flex:1">Batal</button><button type="button" class="btn btn-primary" id="cap-save" style="flex:2">Simpan Modal</button></div>' +
+              '</div>';
+            document.body.appendChild(m);
+            var inp = m.querySelector('#cap-inp');
+            m.addEventListener('click', function (e) { if (e.target === m) m.remove(); });
+            m.querySelector('#cap-cancel').addEventListener('click', function () { m.remove(); });
+            m.querySelectorAll('[data-cap-v]').forEach(function (b) {
+              b.addEventListener('click', function () { inp.value = b.getAttribute('data-cap-v'); });
+            });
+            m.querySelector('#cap-save').addEventListener('click', function () {
+              var amt = Number(inp.value || 100000000);
+              var clr = !!m.querySelector('#cap-clr').checked;
+              w.T('paper.reset', { amount: amt, clearPositions: clr }, { sesudah: [['trades.list', {}]] }).then(function (r) {
+                m.remove();
+                var kasBaru = (r && r.paperBalance != null) ? r.paperBalance : amt;
+                w.UI.toast('Modal awal diatur ke Rp' + fmtNumId(amt) + ' (Trading Balance: Rp' + fmtNumId(kasBaru) + ').', 'ok');
+                w.Router.muatUlang();
+              }).catch(function (er) { w.UI.toast(er.message, 'err'); });
             });
           });
           ctx.el.querySelectorAll('[data-close-tr]').forEach(function (b) {
             b.addEventListener('click', function () {
               w.T('trades.close', { id: b.getAttribute('data-close-tr') }, { sesudah: [['trades.list', {}]] }).then(function () {
-                w.UI.toast('Posisi trading ditutup.', 'ok'); w.Router.muatUlang();
-              });
+                w.UI.toast('Posisi ditutup & hasil dikembalikan ke Trading Balance.', 'ok'); w.Router.muatUlang();
+              }).catch(function (er) { w.UI.toast(er.message, 'err'); });
             });
           });
+          ctx.el.querySelectorAll('[data-edit-tr]').forEach(function (b) {
+            b.addEventListener('click', function () {
+              var id = b.getAttribute('data-edit-tr');
+              var allTrs = (trData.paperTrades || []).concat(trData.realTrades || []);
+              var tr = allTrs.find(function (x) { return x.id === id; });
+              if (!tr) return;
+              var prevE = document.getElementById('et-edit-tr-modal');
+              if (prevE) prevE.remove();
+
+              var cur = tr.market === 'SAHAM_ID' ? 'IDR' : 'USD';
+              var mult = tr.market === 'SAHAM_ID' ? 100 : 1;
+              var unitLbl = tr.market === 'SAHAM_ID' ? 'Lot' : 'Unit';
+              var isPend = isPendingLimitTr(tr);
+              var curTpTgt = tpTargetTr(tr);
+              var balNow = trData.paperBalance != null ? Number(trData.paperBalance) : 100000000;
+              var oldCost = Number(tr.entry_actual || 0) * Math.max(1, Number(tr.lot_size || 1)) * mult;
+
+              var m = document.createElement('div');
+              m.id = 'et-edit-tr-modal';
+              m.className = 'drp-backdrop';
+              m.setAttribute('role', 'dialog');
+              m.setAttribute('aria-modal', 'true');
+              m.innerHTML =
+                '<div class="drp-sheet pt-sheet">' +
+                  '<div class="drp-handle"></div>' +
+                  '<div class="row-between">' +
+                    '<div class="row"><span class="pf-avatar">' + esc(tr.symbol.slice(0, 4)) + '</span><div><h2 class="h2" style="margin:0">Edit ' + (isPend ? 'Order Auto-Buy' : 'Posisi') + ' · ' + esc(tr.symbol) + '</h2><span class="muted" style="font-size:12px">Ubah jumlah ' + unitLbl.toLowerCase() + ', harga entry/limit, Auto-SL, &amp; Auto-TP</span></div></div>' +
+                    '<button type="button" class="btn btn-sm" id="ed-close" aria-label="Tutup">&times;</button>' +
+                  '</div>' +
+                  '<div class="pt-bal-bar">' +
+                    '<div><span class="muted" style="font-size:11.5px">Trading Balance Saat Ini</span><strong class="num" style="display:block">Rp' + fmtNumId(balNow) + '</strong></div>' +
+                    '<div style="text-align:right"><span class="muted" style="font-size:11.5px">Harga Live</span><strong class="num" style="display:block">' + w.ChartUI.fmtPx(tr.current_price || tr.entry_actual, cur) + '</strong></div>' +
+                  '</div>' +
+                  '<div class="grid-2">' +
+                    '<div class="field"><label for="ed-entry">' + (isPend ? 'Harga Target Auto-Buy' : 'Harga Beli (Avg)') + '</label><input id="ed-entry" class="input num" type="number" step="any" inputmode="decimal" value="' + Number(tr.entry_actual || 0) + '"></div>' +
+                    '<div class="field"><label for="ed-lot">Jumlah ' + unitLbl + '</label><div class="pt-lot-row"><button type="button" class="btn btn-sm" id="ed-lot-dec">-</button><input id="ed-lot" class="input num" style="text-align:center;font-weight:700" type="number" min="1" step="1" value="' + Math.max(1, Number(tr.lot_size || 1)) + '"><button type="button" class="btn btn-sm" id="ed-lot-inc">+</button></div></div>' +
+                  '</div>' +
+                  '<div class="grid-2">' +
+                    '<div class="field"><label for="ed-sl" class="text-bear">Stop Loss (Auto-SL)</label><input id="ed-sl" class="input num" type="number" step="any" inputmode="decimal" value="' + Number(tr.sl || 0) + '"></div>' +
+                    '<div class="field"><label for="ed-tp1" class="text-bull">Take Profit 1 (TP1)</label><input id="ed-tp1" class="input num" type="number" step="any" inputmode="decimal" value="' + Number(tr.tp1 || 0) + '"></div>' +
+                    '<div class="field"><label for="ed-tp2">Take Profit 2 (TP2)</label><input id="ed-tp2" class="input num" type="number" step="any" inputmode="decimal" value="' + Number(tr.tp2 || 0) + '"></div>' +
+                    '<div class="field"><label for="ed-tp3">Take Profit 3 (TP3)</label><input id="ed-tp3" class="input num" type="number" step="any" inputmode="decimal" value="' + Number(tr.tp3 || 0) + '"></div>' +
+                  '</div>' +
+                  '<div class="row-between" style="font-size:12.5px"><span class="muted">Target Auto-Sell Profit:</span><div class="row">' +
+                    ['TP1', 'TP2', 'TP3'].map(function (tg) {
+                      return '<button type="button" class="pt-chip' + (curTpTgt === tg ? ' btn-picked' : '') + '" data-ed-tgt="' + tg + '">' + tg + '</button>';
+                    }).join('') +
+                  '</div></div>' +
+                  '<div class="pt-summary-box" id="ed-calc"></div>' +
+                  '<div class="row"><button type="button" class="btn" id="ed-cancel" style="flex:1">Batal</button><button type="button" class="btn btn-primary" id="ed-save" style="flex:2">Simpan Perubahan</button></div>' +
+                '</div>';
+              document.body.appendChild(m);
+
+              var iEn = m.querySelector('#ed-entry'), iLt = m.querySelector('#ed-lot');
+              var iSl = m.querySelector('#ed-sl'), iT1 = m.querySelector('#ed-tp1'), iT2 = m.querySelector('#ed-tp2'), iT3 = m.querySelector('#ed-tp3');
+              var box = m.querySelector('#ed-calc'), bSv = m.querySelector('#ed-save');
+              var selTgt = curTpTgt;
+              var closeM = function () { m.remove(); };
+              m.addEventListener('click', function (e) { if (e.target === m) closeM(); });
+              m.querySelector('#ed-close').addEventListener('click', closeM);
+              m.querySelector('#ed-cancel').addEventListener('click', closeM);
+              m.querySelector('#ed-lot-dec').addEventListener('click', function () { iLt.value = Math.max(1, Math.floor(Number(iLt.value || 1)) - 1); recalc(); });
+              m.querySelector('#ed-lot-inc').addEventListener('click', function () { iLt.value = Math.max(1, Math.floor(Number(iLt.value || 1)) + 1); recalc(); });
+              m.querySelectorAll('[data-ed-tgt]').forEach(function (tb) {
+                tb.addEventListener('click', function () {
+                  selTgt = tb.getAttribute('data-ed-tgt');
+                  m.querySelectorAll('[data-ed-tgt]').forEach(function (x) { x.classList.toggle('btn-picked', x === tb); });
+                });
+              });
+
+              function recalc() {
+                var en = Number(iEn.value || 0);
+                var lt = Math.max(1, Math.floor(Number(iLt.value || 1)));
+                var newCost = en * lt * mult;
+                var delta = newCost - oldCost;
+                var sisa = balNow - delta;
+                var ok = en > 0 && lt >= 1 && sisa >= 0;
+                box.innerHTML =
+                  '<div class="row-between"><span class="muted">Modal Posisi Baru</span><strong class="num">Rp' + fmtNumId(newCost) + '</strong></div>' +
+                  '<div class="row-between"><span class="muted">Selisih Dana</span><strong class="num ' + (delta > 0 ? 'text-bear' : 'text-bull') + '">' + (delta > 0 ? '-Rp' + fmtNumId(delta) + ' (potong kas)' : '+Rp' + fmtNumId(Math.abs(delta)) + ' (kembali ke kas)') + '</strong></div>' +
+                  '<div class="row-between"><span class="muted">Sisa Trading Balance</span><strong class="num ' + (sisa < 0 ? 'text-bear' : '') + '">Rp' + fmtNumId(sisa) + '</strong></div>' +
+                  (!ok ? '<div class="text-bear" style="font-size:12px;font-weight:600">Trading Balance tidak cukup untuk tambahan modal tersebut.</div>' : '');
+                bSv.disabled = !ok;
+              }
+              [iEn, iLt].forEach(function (el) { el.addEventListener('input', recalc); });
+              bSv.addEventListener('click', function () {
+                bSv.disabled = true; bSv.textContent = 'Menyimpan...';
+                w.T('trades.update', {
+                  id: tr.id,
+                  entry: Number(iEn.value || 0),
+                  lotSize: Math.max(1, Math.floor(Number(iLt.value || 1))),
+                  sl: Number(iSl.value || 0),
+                  tp1: Number(iT1.value || 0),
+                  tp2: Number(iT2.value || 0),
+                  tp3: Number(iT3.value || 0),
+                  tpTarget: selTgt
+                }, { sesudah: [['trades.list', {}]] }).then(function () {
+                  closeM();
+                  w.UI.toast('Perubahan ' + tr.symbol + ' tersimpan & saldo disinkronkan.', 'ok');
+                  w.Router.muatUlang();
+                }).catch(function (er) { w.UI.toast(er.message, 'err'); recalc(); bSv.textContent = 'Simpan Perubahan'; });
+              });
+              recalc();
+            });
+          });
+          var getActiveTradeList = function () {
+            if (statePort.tab !== 'paper') return trData.realTrades || [];
+            var pAll = trData.paperTrades || [];
+            if (statePort.paperSub === 'closed') return pAll.filter(function (x) { return x.status !== 'RUNNING'; });
+            if (statePort.paperSub === 'pending') return pAll.filter(function (x) { return x.status === 'RUNNING' && isPendingLimitTr(x); });
+            return pAll.filter(function (x) { return x.status === 'RUNNING' && !isPendingLimitTr(x); });
+          };
           var chkAllTr = ctx.el.querySelector('#chk-all-trades');
           if (chkAllTr) chkAllTr.addEventListener('change', function () {
-            var listCur = statePort.tab === 'paper' ? trData.paperTrades : trData.realTrades;
-            listCur.forEach(function (tr) { if (chkAllTr.checked) statePort.selTrades[tr.id] = 1; else delete statePort.selTrades[tr.id]; });
+            getActiveTradeList().forEach(function (tr) { if (chkAllTr.checked) statePort.selTrades[tr.id] = 1; else delete statePort.selTrades[tr.id]; });
             draw();
           });
           ctx.el.querySelectorAll('[data-chk-tr]').forEach(function (cb) {
@@ -480,8 +806,7 @@
           });
           var bDelTrBulk = ctx.el.querySelector('#btn-del-trades-bulk');
           if (bDelTrBulk) bDelTrBulk.addEventListener('click', function () {
-            var listCur = statePort.tab === 'paper' ? trData.paperTrades : trData.realTrades;
-            var ids = listCur.map(function (x) { return x.id; }).filter(function (id) { return !!statePort.selTrades[id]; });
+            var ids = getActiveTradeList().map(function (x) { return x.id; }).filter(function (id) { return !!statePort.selTrades[id]; });
             if (!ids.length) return;
             w.T('trades.delete', { ids: ids }, { sesudah: [['trades.list', {}]] }).then(function (res) {
               ids.forEach(function (id) { delete statePort.selTrades[id]; });

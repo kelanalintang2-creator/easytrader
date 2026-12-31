@@ -113,6 +113,7 @@
           self.c[self.kunci(q[0], q[1])] = { d: r.data, t: Date.now(), h: hashData(r.data) };
         }
       });
+      this.simpanSesi();
     },
 
     hapusSemua: function () {
