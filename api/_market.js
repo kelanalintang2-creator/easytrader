@@ -812,13 +812,19 @@ function ambilFundamentalRingkas(market, symbol, tvMeta) {
   const tierMap = { BLUE_CHIP: 'Blue Chip', MID_CAP: 'Mid Cap', SMALL_CAP: 'Small Cap', MICRO_CAP: 'Micro Cap', NANO_CAP: 'Nano Cap' };
   const tierLbl = tierMap[tier] || 'Small Cap';
   const per = tvMeta.per, pbv = tvMeta.pbv, roe = tvMeta.roe;
-  let health = 'Netral';
+  let health = 'Netral', healthTone = 'muted';
   if ((roe != null && roe < 0) || (per != null && (per < 0 || per > 60)) || (pbv != null && pbv > 7)) {
     health = 'High Risk / Valuasi Mahal';
+    healthTone = 'bear';
   } else if ((roe != null && roe >= 10) && (per != null && per > 0 && per <= 25) && (pbv == null || pbv <= 4)) {
     health = 'Fundamental Sehat';
+    healthTone = 'bull';
   } else if (per != null && per > 0 && per <= 15) {
-    health = 'Valuasi Murah';
+    health = 'Valuasi Murah / Undervalued';
+    healthTone = 'bull';
+  } else if (roe != null && roe >= 5) {
+    health = 'Cukup Sehat';
+    healthTone = 'indigo';
   }
   let mcapText = '';
   if (tvMeta.marketCap > 0) {
@@ -832,10 +838,11 @@ function ambilFundamentalRingkas(market, symbol, tvMeta) {
         : '$' + (tvMeta.marketCap / 1e6).toFixed(1) + 'M';
     }
   }
+  const badgeText = tierLbl + ' · ' + health;
   return {
     per: per, pbv: pbv, roe: roe, divYield: tvMeta.divYield || 0,
     marketCap: tvMeta.marketCap || 0, marketCapText: mcapText,
-    capTier: tier, label: tierLbl + ' · ' + health
+    capTier: tier, healthTone: healthTone, riskBadge: badgeText, label: badgeText
   };
 }
 

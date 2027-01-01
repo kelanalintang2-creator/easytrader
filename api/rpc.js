@@ -455,10 +455,18 @@ const ACTIONS = {
       const rows = await supaReq(cfg, 'GET', `active_trades?select=*&user_id=eq.${encodeURIComponent(ctx.user.id)}&order=created_at.desc&limit=500`);
       const all = (rows || []).map(hiasTrade);
       const paperTrades = all.filter((r) => r.is_paper_trade === true || String(r.is_paper_trade) === 'true');
-      const paperBalance = await bacaSaldoPaper(cfg, ctx.user.id, paperTrades);
+      let paperBalance = await bacaSaldoPaper(cfg, ctx.user.id, paperTrades);
+      let summary = hitungRingkasanPaper(paperTrades, paperBalance);
+      // Auto-heal saldo warisan (100.000.000 utuh padahal sudah ada Invested/Open & Realized P&L 0)
+      const terpakai = summary.invested + summary.openOrdersVal;
+      if (paperBalance === 100000000 && summary.realizedPnl === 0 && terpakai > 0) {
+        paperBalance = Math.max(0, Number((100000000 - terpakai).toFixed(2)));
+        try { await simpanSaldoPaper(cfg, ctx.user.id, paperBalance); } catch (e) {}
+        summary = hitungRingkasanPaper(paperTrades, paperBalance);
+      }
       return {
         paperBalance,
-        paperSummary: hitungRingkasanPaper(paperTrades, paperBalance),
+        paperSummary: summary,
         realTrades: all.filter((r) => !(r.is_paper_trade === true || String(r.is_paper_trade) === 'true')),
         paperTrades
       };

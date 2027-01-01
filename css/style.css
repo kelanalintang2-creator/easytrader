@@ -714,6 +714,41 @@ table.tbl tr:hover td { background: var(--bg); }
   padding-top: 8px; border-top: 1px dashed var(--border);
 }
 
+/* Optimasi Khusus Mobile (<680px) tanpa mengubah tampilan Desktop */
+@media (max-width: 679px) {
+  body { font-size: 13.5px; }
+  .main-wrap { padding: 10px 10px calc(var(--bnav-h) + 22px + env(safe-area-inset-bottom, 0px)); }
+  .page-view { gap: 11px; }
+  .card { padding: 12px; border-radius: var(--radius-md); }
+  .h1 { font-size: 19px; }
+  .h2 { font-size: 15.5px; }
+  .h3 { font-size: 14px; }
+  .price-hero { font-size: 22px; }
+  .btn { min-height: 42px; padding: 0 12px; font-size: 13px; }
+  .btn-sm { min-height: 36px; padding: 0 10px; font-size: 12.5px; }
+  .tabs {
+    max-width: 100%; overflow-x: auto; flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch; scrollbar-width: none;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab-btn { padding: 7px 11px; font-size: 12.5px; white-space: nowrap; flex-shrink: 0; }
+  .table-wrap { -webkit-overflow-scrolling: touch; }
+  .tbl th, .tbl td { padding: 8px 9px; font-size: 12.5px; }
+  .pf-summary-card { padding: 13px; }
+  .pf-metrics-grid { gap: 10px 6px; }
+  .pf-metric-val { font-size: 13.5px; }
+  .pf-metric-lbl { font-size: 11px; }
+  .pf-row { padding: 12px; gap: 8px; }
+  .pf-row-main { grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.95fr) minmax(0, 0.75fr); gap: 6px; }
+  .pf-col-sym { gap: 7px; }
+  .pf-avatar { width: 32px; height: 32px; font-size: 10px; }
+  .pf-sym { font-size: 13.5px; }
+  .pf-sub-val { font-size: 13px; }
+  .pf-sub-lbl { font-size: 11px; }
+  .drp-sheet { padding: 14px 14px max(18px, env(safe-area-inset-bottom, 0px)); }
+  .bnav-item { font-size: 10.5px; }
+}
+
 /* Reduced Motion (R-39) */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }

@@ -304,7 +304,12 @@ function evaluasiCandleSet(market, candles, htfTrend, tfLabel, styleOpt, tvMetaO
 }
 
 function jalankanBacktestRingan(candles, market) {
-  if (!candles || candles.length < 40) return { sample: 0, winRate: 0, tpHit: 0, slHit: 0 };
+  if (!candles || candles.length < 40) {
+    return {
+      sample: 0, winRate: 0, hitRate: 0, tpHit: 0, slHit: 0,
+      note: 'Data historis belum mencukupi untuk mini-backtest pada timeframe ini.'
+    };
+  }
   const closes = candles.map((c) => c.c);
   const ema20 = hitungEMA(closes, 20);
   let wins = 0, losses = 0;
@@ -318,7 +323,13 @@ function jalankanBacktestRingan(candles, market) {
     }
   }
   const total = wins + losses;
-  return { sample: total, winRate: total > 0 ? Math.round((wins / total) * 100) : 0, tpHit: wins, slHit: losses };
+  const wr = total > 0 ? Math.round((wins / total) * 100) : 0;
+  return {
+    sample: total, winRate: wr, hitRate: wr, tpHit: wins, slHit: losses,
+    note: total > 0
+      ? `Dari ${total} sinyal pantulan EMA20 historis terakhir, ${wins} mencapai target profit (+5%) dan ${losses} menyentuh SL (-4%).`
+      : 'Belum ada sinyal historis yang memenuhi syarat EMA20 pada rentang candle ini.'
+  };
 }
 
 async function jalankanAnalisaTeknikal(p) {
