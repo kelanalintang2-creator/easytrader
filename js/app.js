@@ -207,7 +207,7 @@
               '<button type="button" class="btn btn-primary btn-sm btn-block" id="btn-pwa-d" style="display:none">' + w.ikon('download', 15) + '<span>Pasang Aplikasi (PWA)</span></button>' +
               '<div class="card stack-sm" style="padding:12px">' +
                 '<div class="row-between"><strong style="font-size:13px">' + (me.username || 'Member') + '</strong><span class="badge badge-bull">' + (me.plan_name || 'Aktif') + '</span></div>' +
-                '<span class="muted" style="font-size:11.5px">' + (w.API.modeDemo ? 'Mode Pratinjau Lokal' : 'Terhubung Server GAS') + '</span>' +
+                '<span class="muted" id="et-conn-badge" style="font-size:11.5px">' + (w.API.modeDemo ? 'Mode Pratinjau Lokal' : (w.API.modeVercel ? 'Mode Turbo · Vercel SG' : 'Terhubung Server GAS')) + '</span>' +
               '</div>' +
               '<button type="button" class="btn btn-danger-ghost btn-block" id="btn-logout">' + w.ikon('logout', 16) + '<span>Keluar</span></button>' +
             '</div>' +

@@ -1,5 +1,5 @@
 /* Service Worker EasyTrader PWA (Cache aset statis saja; API GAS & Market tidak pernah di-cache SW) */
-var CACHE_NAME = 'easytrader-pwa-v1.3.5';
+var CACHE_NAME = 'easytrader-pwa-v1.3.6';
 var STATIC_ASSETS = [
   './',
   './index.html',
@@ -52,7 +52,8 @@ self.addEventListener('fetch', function (event) {
     url.origin.indexOf('supabase.co') > -1 ||
     url.origin.indexOf('binance.com') > -1 ||
     url.origin.indexOf('yahoo.com') > -1 ||
-    url.pathname.indexOf('/exec') > -1
+    url.pathname.indexOf('/exec') > -1 ||
+    url.pathname.indexOf('/api/') > -1
   ) {
     return;
   }
