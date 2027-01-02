@@ -1627,14 +1627,14 @@
     rd.onload = function () {
       var img = new Image();
       img.onload = function () {
-        var maxW = 1280;
+        var maxW = 960;
         var scale = img.width > maxW ? (maxW / img.width) : 1;
         var c = document.createElement('canvas');
         c.width = Math.round(img.width * scale);
         c.height = Math.round(img.height * scale);
         var ctx = c.getContext('2d');
         ctx.drawImage(img, 0, 0, c.width, c.height);
-        cb(c.toDataURL('image/jpeg', 0.84), 'image/jpeg');
+        cb(c.toDataURL('image/jpeg', 0.78), 'image/jpeg');
       };
       img.onerror = function () { cb(rd.result, file.type || 'image/png'); };
       img.src = rd.result;
@@ -1705,7 +1705,7 @@
           stateChartAI.market = ctx.el.querySelector('#cai-mk').value;
           stateChartAI.symbol = ctx.el.querySelector('#cai-sym').value.trim().toUpperCase();
           stateChartAI.timeframe = ctx.el.querySelector('#cai-tf').value;
-          w.T('analyze.chart', { market: stateChartAI.market, symbol: stateChartAI.symbol, timeframe: stateChartAI.timeframe, imageBase64: stateChartAI.imgB64, mimeType: stateChartAI.mime })
+          w.T('analyze.chart', { market: stateChartAI.market, symbol: stateChartAI.symbol, timeframe: stateChartAI.timeframe, imageBase64: stateChartAI.imgB64, mimeType: stateChartAI.mime }, { batasMs: 65000 })
             .then(function (res) { stateChartAI.result = res; draw(); })
             .catch(function (er) { w.UI.toast(er.message, 'err'); if (btn) { btn.disabled = false; btn.textContent = 'Analisa Chart Sekarang'; } });
         });

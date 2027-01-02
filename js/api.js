@@ -9,12 +9,12 @@
   function daftarBaca(list) {
     list.split(/\s+/).forEach(function (a) { if (a) BACA[a] = 1; });
   }
-  daftarBaca('auth.boot market.quote market.universe dashboard.market dashboard.live analyze.compare screener.list stocks.recommend history.list broksum.list broksum.tracker broksum.byBroker trades.list watchlist.list alerts.list alerts.checkLive admin.summary admin.payments admin.members admin.trials admin.logs admin.secretsGet crm.list');
+  daftarBaca('auth.boot market.quote market.universe dashboard.market dashboard.live analyze.compare screener.list stocks.recommend history.list broksum.list broksum.tracker broksum.byBroker trades.list watchlist.list alerts.list alerts.checkLive admin.summary admin.payments admin.members admin.trials admin.logs admin.secretsGet crm.list payment.config payment.status admin.paymentConfigGet');
   var BACA_RINGAN_TULIS = { 'analyze.run': 1, 'analyze.chart': 1 };
 
   // Daftar aksi super cepat yang diproses langsung di Vercel Singapore (/api/rpc -> Supabase ~80-150ms)
   var VERCEL_FAST = {};
-  'auth.login auth.boot market.quote market.universe dashboard.market dashboard.live analyze.run analyze.compare stocks.recommend screener.list trades.list trades.create trades.update trades.close trades.delete trades.refreshPrices paper.reset alerts.list alerts.create alerts.remove alerts.checkLive history.list history.delete watchlist.list watchlist.save watchlist.remove broksum.list broksum.delete admin.summary admin.payments admin.members admin.trials admin.createTrial admin.revokeTrial admin.logs admin.lockedMenusSave crm.list'
+  'auth.login auth.boot market.quote market.universe dashboard.market dashboard.live analyze.run analyze.compare analyze.chart stocks.recommend screener.list trades.list trades.create trades.update trades.close trades.delete trades.refreshPrices paper.reset alerts.list alerts.create alerts.remove alerts.checkLive history.list history.delete watchlist.list watchlist.save watchlist.remove broksum.list broksum.delete payment.config payment.checkVoucher payment.submit payment.status admin.summary admin.payments admin.members admin.trials admin.createTrial admin.revokeTrial admin.logs admin.lockedMenusSave admin.paymentConfigGet admin.paymentConfigSave crm.list'
     .split(/\s+/).forEach(function (a) { if (a) VERCEL_FAST[a] = 1; });
   var vercelDisabled = false;
 

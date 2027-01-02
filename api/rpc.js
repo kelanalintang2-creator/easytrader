@@ -1196,10 +1196,16 @@ const ACTIONS = {
 
   'analyze.chart': {
     publik: false,
-    fn: async (_, p) => {
+    fn: async (_, p, cfg) => {
       if (!p || !p.imageBase64) throw appError('VALIDATION', 'Unggah gambar chart terlebih dahulu.');
-      const key = process.env.GEMINI_API_KEY || '';
-      if (!key) throw appError('FALLBACK_GAS', 'GEMINI_API_KEY belum diset di Vercel Env, dialihkan ke GAS.');
+      let key = process.env.GEMINI_API_KEY || '';
+      if (!key) {
+        try {
+          const rows = await supaReq(cfg, 'GET', 'app_settings?select=value&key=eq.GEMINI_API_KEY&limit=1');
+          key = (rows && rows[0] && rows[0].value) ? String(rows[0].value).trim() : '';
+        } catch (e) {}
+      }
+      if (!key) throw appError('FALLBACK_GAS', 'GEMINI_API_KEY belum diset di Vercel Env / app_settings, dialihkan ke GAS.');
 
       const market = String(p.market || 'SAHAM_ID').toUpperCase();
       const symbol = String(p.symbol || 'BBCA').toUpperCase().trim();
@@ -1210,36 +1216,78 @@ const ACTIONS = {
         'Baca harga terakhir yang terlihat di sumbu harga, pola candlestick/chart, area support terdekat, area resistance terdekat, indikator yang tampak, dan arah tren. ' +
         'Kembalikan JSON murni saja tanpa teks lain: {"lastPrice":0,"pattern":"","trend":"BULLISH|BEARISH|SIDEWAYS","support":0,"resistance":0,"notes":"penjelasan singkat padat bahasa Indonesia"}';
 
-      let ai = null, aiPowered = false, aiModel = '', aiWarning = '';
-      const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
-      for (let mi = 0; mi < models.length && !ai; mi++) {
-        const model = models[mi];
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
-        for (let attempt = 0; attempt < 2 && !ai; attempt++) {
-          try {
-            const resp = await fetch(url, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: cleanMime, data: cleanB64 } }] }],
-                generationConfig: { temperature: 0.1, maxOutputTokens: 1024, responseMimeType: 'application/json' }
-              })
-            });
-            if (resp.ok) {
-              const j = await resp.json();
-              const raw = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts && j.candidates[0].content.parts[0] && j.candidates[0].content.parts[0].text;
-              if (raw) {
-                const cleaned = String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
-                try { ai = JSON.parse(cleaned); } catch (e) { const m = cleaned.match(/\{[\s\S]*\}/); if (m) ai = JSON.parse(m[0]); }
-                if (ai) { aiPowered = true; aiModel = model; }
-              }
-            } else {
-              aiWarning = 'HTTP ' + resp.status + ' (' + model + ')';
-              if (resp.status === 404) break;
-              if (resp.status === 429 || resp.status >= 500) await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
-            }
-          } catch (e) { aiWarning = e.message; }
+      // Auto-discover active Gemini models directly from Google API so model rotation never breaks
+      const scoreModel = (name) => {
+        const n = String(name || '').toLowerCase();
+        if (n.indexOf('gemini') < 0) return -1;
+        if (/embedding|imagen|veo|tts|aqa|robotics|audio|computer-use|deep-research|image-generation|live|learnlm|gemma/.test(n)) return -1;
+        let sc = 0;
+        const ver = n.match(/gemini-(\d+(?:\.\d+)?)/);
+        if (ver) sc += parseFloat(ver[1]) * 100;
+        if (n.indexOf('flash-lite') > -1) sc += 25;
+        else if (n.indexOf('flash') > -1) sc += 40;
+        else if (n.indexOf('pro') > -1) sc += 15;
+        if (n.indexOf('latest') > -1) sc += 10;
+        if (/exp|preview/.test(n)) sc -= 5;
+        return sc;
+      };
+      let models = [];
+      try {
+        const lr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(key)}`);
+        if (lr.ok) {
+          const lj = await lr.json();
+          const scored = (lj.models || [])
+            .filter((m) => (m.supportedGenerationMethods || []).indexOf('generateContent') > -1)
+            .map((m) => { const id = String(m.name || '').replace(/^models\//, ''); return { id, sc: scoreModel(id) }; })
+            .filter((x) => x.sc > 0)
+            .sort((a, b) => b.sc - a.sc);
+          models = scored.slice(0, 6).map((x) => x.id);
         }
+      } catch (e) {}
+      models = models.slice(0, 3);
+      ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-flash-latest'].forEach((fb) => {
+        if (models.length < 4 && models.indexOf(fb) < 0) models.push(fb);
+      });
+
+      let ai = null, aiPowered = false, aiModel = '';
+      const errs = [];
+      const tStart = Date.now();
+      for (let mi = 0; mi < models.length && !ai; mi++) {
+        if (Date.now() - tStart > 18000) { errs.push('Batas waktu Gemini tercapai'); break; }
+        const model = models[mi];
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+        const genCfg = { temperature: 0.1, maxOutputTokens: 1024 };
+        if (/2\.5/.test(model)) genCfg.thinkingConfig = { thinkingBudget: 0 };
+        try {
+          const resp = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType: cleanMime, data: cleanB64 } }] }],
+              generationConfig: genCfg
+            })
+          });
+          const rawText = await resp.text();
+          if (resp.ok) {
+            const j = JSON.parse(rawText);
+            const parts = (j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+            const nonThought = parts.filter((pt) => pt && pt.text && !pt.thought).map((pt) => pt.text);
+            const raw = (nonThought.length ? nonThought : parts.filter((pt) => pt && pt.text).map((pt) => pt.text)).join('\n').trim();
+            if (raw) {
+              const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+              try { ai = JSON.parse(cleaned); } catch (e) { const m = cleaned.match(/\{[\s\S]*\}/); if (m) ai = JSON.parse(m[0]); }
+              if (ai) { aiPowered = true; aiModel = model; }
+            } else {
+              errs.push(model + ': respons kosong');
+            }
+          } else {
+            let apiMsg = '';
+            try { const ej = JSON.parse(rawText); apiMsg = ej && ej.error && ej.error.message ? ej.error.message : ''; } catch (e2) {}
+            const detail = model + ' HTTP ' + resp.status + (apiMsg ? (': ' + apiMsg.slice(0, 120)) : '');
+            errs.push(detail);
+            if (resp.status === 401 || resp.status === 403 || (resp.status === 400 && /API key not valid/i.test(apiMsg))) break;
+          }
+        } catch (e) { errs.push(model + ': ' + e.message); }
       }
 
       const tech = await AN.jalankanAnalisaTeknikal({
@@ -1257,7 +1305,7 @@ const ACTIONS = {
           notes: 'Divalidasi langsung dari data publik real-time (' + tech.dataSource + ').'
         };
       }
-      return { aiExtraction: ai, crossCheck: tech, verified: true, aiPowered, aiModel, aiWarning: aiPowered ? '' : aiWarning };
+      return { aiExtraction: ai, crossCheck: tech, verified: true, aiPowered, aiModel, aiWarning: aiPowered ? '' : ('Gemini API gagal: ' + (errs[0] || 'tidak ada model aktif')) };
     }
   }
 };
