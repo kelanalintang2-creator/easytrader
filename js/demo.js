@@ -370,11 +370,40 @@
       var usr = db.members[0];
       return { ok: true, data: { token: 'demo-member:' + usr.username, me: Object.assign({}, usr, { plan_name: tr.plan_name, aktif: true }) } };
     }
+    if (action === 'payment.config') {
+      var pkgs = db.packages || [
+        { id: 'PKG-1B', nama: '1 Bulan', hari: 30, harga: 79000, hargaCoret: 99000, badge: 'Fleksibel', badgeTone: 'muted', aktif: true },
+        { id: 'PKG-6B', nama: '6 Bulan', hari: 180, harga: 349000, hargaCoret: 474000, badge: 'Hemat 26%', badgeTone: 'bull', aktif: true }
+      ];
+      var pc = db.paymentConfig || {
+        enableQris: true, enableBank: true, qrisMerchant: 'EASYTRADER ID',
+        qrisStaticPayload: '00020101021126570011ID.DANA.WWW011893600915300000000102090000000010303UMI51440014ID.CO.QRIS.WWW0215ID10200000000010303UMI5204599953033605802ID5913EASYTRADER ID6007JAKARTA6105123406304ABCD',
+        useUniqueCode: true,
+        bankAccounts: [{ id: 'BNK-1', bank: 'BCA', noRek: '8820123456', atasNama: 'EasyTrader Indonesia', aktif: true }]
+      };
+      return { ok: true, data: { packages: pkgs.filter(function (x) { return x.aktif !== false; }), paymentConfig: pc } };
+    }
+    if (action === 'payment.checkVoucher') {
+      var vc = String(p.code || '').trim().toUpperCase();
+      var amt = Number(p.amount || 0);
+      var vs = db.vouchers || [{ id: 'VCH-1', code: 'HEMAT20', type: 'percent', value: 20, minAmount: 0, maxUses: 100, usedCount: 0, aktif: true }];
+      var fv = vs.find(function (x) { return x.code === vc && x.aktif !== false; });
+      if (!fv) return { ok: false, error: { code: 'NOT_FOUND', message: 'Kode voucher tidak ditemukan (coba demo: HEMAT20).' } };
+      var disc = fv.type === 'percent' ? Math.round(amt * (fv.value / 100)) : fv.value;
+      return { ok: true, data: { valid: true, code: fv.code, type: fv.type, value: fv.value, discount: disc, finalAmount: Math.max(0, amt - disc) } };
+    }
+    if (action === 'payment.status') {
+      var un = String(p.username || '').trim().toLowerCase();
+      var rf = String(p.qrisRef || '').trim().toUpperCase();
+      return { ok: true, data: db.payments.filter(function (x) { return rf ? String(x.qris_ref).toUpperCase() === rf : String(x.username).toLowerCase() === un; }).slice(0, 5) };
+    }
     if (action === 'payment.submit') {
-      var pay = { id: 'PAY-' + Date.now(), user_id: 'USR-NEW', username: p.username || 'member_demo', plan_name: p.planName || '1 Bulan', duration_days: p.planName === '6 Bulan' ? 180 : 30, amount: p.planName === '6 Bulan' ? 349000 : 79000, qris_ref: 'QRIS-' + String(Date.now()).slice(-6), proof_url: '', note: p.note || 'Bukti diunggah dari halaman Auth', status: 'pending', created_at: now };
+      var pkgsD = db.packages || [{ id: 'PKG-1B', nama: '1 Bulan', hari: 30, harga: 79000 }, { id: 'PKG-6B', nama: '6 Bulan', hari: 180, harga: 349000 }];
+      var pk = pkgsD.find(function (x) { return (p.planId && x.id === p.planId) || x.nama === p.planName; }) || pkgsD[0];
+      var pay = { id: 'PAY-' + Date.now(), user_id: 'USR-NEW', username: p.username || 'member_demo', plan_name: pk.nama, duration_days: pk.hari || 30, amount: Number(p.amount || pk.harga || 79000), qris_ref: (p.method === 'BANK' ? 'TRF-' : 'QRIS-') + String(Date.now()).slice(-6), proof_url: '', note: p.note || 'Bukti diunggah dari halaman Auth', status: 'pending', created_at: now };
       db.payments.unshift(pay);
       saveDB(db);
-      return { ok: true, data: { paymentId: pay.id, qrisRef: pay.qris_ref, status: 'pending' } };
+      return { ok: true, data: { paymentId: pay.id, qrisRef: pay.qris_ref, amount: pay.amount, status: 'pending' } };
     }
 
     if (action === 'market.quote') {
@@ -562,7 +591,8 @@
           instruments: INSTRUMENTS,
           brokersList: BROKERS_IDX,
           tierMap: TIER_MAP,
-          packages: [{ nama: '1 Bulan', hari: 30, harga: 79000 }, { nama: '6 Bulan', hari: 180, harga: 349000 }, { nama: '12 Bulan', hari: 365, harga: 599000 }]
+          packages: (db.packages || [{ id: 'PKG-1B', nama: '1 Bulan', hari: 30, harga: 79000, hargaCoret: 99000, badge: 'Fleksibel', badgeTone: 'muted', aktif: true }, { id: 'PKG-6B', nama: '6 Bulan', hari: 180, harga: 349000, hargaCoret: 474000, badge: 'Hemat 26%', badgeTone: 'bull', aktif: true }]).filter(function (x) { return x.aktif !== false; }),
+          paymentConfig: db.paymentConfig || { enableQris: true, enableBank: true, qrisMerchant: 'EASYTRADER ID', qrisStaticPayload: '00020101021126570011ID.DANA.WWW011893600915300000000102090000000010303UMI51440014ID.CO.QRIS.WWW0215ID10200000000010303UMI5204599953033605802ID5913EASYTRADER ID6007JAKARTA6105123406304ABCD', useUniqueCode: true, bankAccounts: [{ id: 'BNK-1', bank: 'BCA', noRek: '8820123456', atasNama: 'EasyTrader Indonesia', aktif: true }] }
         }
       };
     }
@@ -1104,6 +1134,31 @@
       db.lockedMenus = Array.isArray(p.lockedMenus) ? p.lockedMenus : [];
       saveDB(db);
       return { ok: true, data: { lockedMenus: db.lockedMenus } };
+    }
+    if (action === 'admin.paymentConfigGet') {
+      return {
+        ok: true,
+        data: {
+          packages: db.packages || [
+            { id: 'PKG-1B', nama: '1 Bulan', hari: 30, harga: 79000, hargaCoret: 99000, badge: 'Fleksibel', badgeTone: 'muted', aktif: true },
+            { id: 'PKG-6B', nama: '6 Bulan', hari: 180, harga: 349000, hargaCoret: 474000, badge: 'Hemat 26%', badgeTone: 'bull', aktif: true }
+          ],
+          paymentConfig: db.paymentConfig || {
+            enableQris: true, enableBank: true, qrisMerchant: 'EASYTRADER ID',
+            qrisStaticPayload: '00020101021126570011ID.DANA.WWW011893600915300000000102090000000010303UMI51440014ID.CO.QRIS.WWW0215ID10200000000010303UMI5204599953033605802ID5913EASYTRADER ID6007JAKARTA6105123406304ABCD',
+            useUniqueCode: true, adminWa: '',
+            bankAccounts: [{ id: 'BNK-1', bank: 'BCA', noRek: '8820123456', atasNama: 'EasyTrader Indonesia', aktif: true }]
+          },
+          vouchers: db.vouchers || [{ id: 'VCH-1', code: 'HEMAT20', type: 'percent', value: 20, minAmount: 0, maxUses: 100, usedCount: 0, aktif: true }]
+        }
+      };
+    }
+    if (action === 'admin.paymentConfigSave') {
+      if (Array.isArray(p.packages)) db.packages = p.packages;
+      if (p.paymentConfig) db.paymentConfig = p.paymentConfig;
+      if (Array.isArray(p.vouchers)) db.vouchers = p.vouchers;
+      saveDB(db);
+      return { ok: true, data: { saved: true } };
     }
     if (action === 'crm.list') return { ok: true, data: { kontak: db.crm, blasts: db.blasts, antrianPending: 0 } };
     if (action === 'crm.sync') {

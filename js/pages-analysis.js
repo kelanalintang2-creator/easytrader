@@ -1622,6 +1622,26 @@
   // ==========================================================================
   // HALAMAN 5: ANALISA CHART AI VISION (BEBAS API KEY WAJIB)
   // ==========================================================================
+  function compressChartImage(file, cb) {
+    var rd = new FileReader();
+    rd.onload = function () {
+      var img = new Image();
+      img.onload = function () {
+        var maxW = 1280;
+        var scale = img.width > maxW ? (maxW / img.width) : 1;
+        var c = document.createElement('canvas');
+        c.width = Math.round(img.width * scale);
+        c.height = Math.round(img.height * scale);
+        var ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        cb(c.toDataURL('image/jpeg', 0.84), 'image/jpeg');
+      };
+      img.onerror = function () { cb(rd.result, file.type || 'image/png'); };
+      img.src = rd.result;
+    };
+    rd.readAsDataURL(file);
+  }
+
   var stateChartAI = { market: 'SAHAM_ID', symbol: 'BBCA', timeframe: 'D1', imgB64: '', mime: '', result: null };
 
   var PageChartAI = {
@@ -1633,13 +1653,13 @@
         var sugg = buildDatalistOptions(stateChartAI.market);
         ctx.el.innerHTML =
           '<div class="stack">' +
-            '<section class="card stack-sm"><h1 class="h1">Analisa Chart &amp; Validasi Data Publik</h1><p class="muted">Unggah screenshot chart dari sekuritas atau TradingView. Sistem memvalidasi pola &amp; level langsung terhadap data pasar publik real-time.</p></section>' +
+            '<section class="card stack-sm"><h1 class="h1">Analisa Chart &amp; Validasi Data Publik</h1><p class="muted">Unggah screenshot chart dari sekuritas atau TradingView. Gambar otomatis dikompresi agar pembacaan Gemini Vision AI cepat dan akurat, lalu divalidasi silang ke data pasar real-time.</p></section>' +
             '<div class="grid-2">' +
               '<form id="form-chart-ai" class="card stack">' +
                 '<label class="dropzone" for="cai-file">' +
                   w.ikon('scan', 24) +
                   '<strong>' + (stateChartAI.imgB64 ? 'Gambar chart siap dianalisa' : 'Pilih atau seret gambar chart ke sini') + '</strong>' +
-                  '<span class="muted" style="font-size:12px">PNG / JPG / WEBP, maks 4 MB</span>' +
+                  '<span class="muted" style="font-size:12px">PNG / JPG / WEBP, otomatis dioptimasi untuk AI</span>' +
                   (stateChartAI.imgB64 ? '<img class="preview" src="' + stateChartAI.imgB64 + '" alt="Pratinjau chart">' : '') +
                   '<input id="cai-file" type="file" accept="image/*" class="sr-only">' +
                 '</label>' +
@@ -1648,14 +1668,17 @@
                   '<div class="field"><label for="cai-sym">Instrumen</label><input id="cai-sym" class="input mono" list="et-cai-sugg" autocomplete="off" value="' + esc(stateChartAI.symbol) + '" required><datalist id="et-cai-sugg">' + sugg + '</datalist></div>' +
                   '<div class="field"><label for="cai-tf">Timeframe</label><select id="cai-tf" class="select">' + ['M15', 'H1', 'H4', 'D1', 'W1'].map(function (t) { return '<option' + (stateChartAI.timeframe === t ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select></div>' +
                 '</div>' +
-                '<button type="submit" class="btn btn-primary btn-block">' + w.ikon('scan', 16) + '<span>Analisa Chart Sekarang</span></button>' +
+                '<button type="submit" class="btn btn-primary btn-block" id="btn-run-cai">' + w.ikon('scan', 16) + '<span>Analisa Chart Sekarang</span></button>' +
               '</form>' +
               '<section class="card stack">' +
                 (r ? (
-                  '<div class="row-between"><h2 class="h2">Hasil Ekstraksi &amp; Validasi Silang</h2><span class="badge ' + (r.verified ? 'badge-bull' : 'badge-warn') + '">Terverifikasi Data Publik</span></div>' +
+                  '<div class="row-between" style="flex-wrap:wrap;gap:6px"><h2 class="h2">Hasil Ekstraksi &amp; Validasi Silang</h2><span class="badge ' + (r.aiPowered ? 'badge-bull' : 'badge-indigo') + '">' + (r.aiPowered ? ('Gemini AI (' + esc(r.aiModel || 'Flash') + ')') : 'Validasi Data Publik') + '</span></div>' +
+                  (r.aiWarning ? '<div class="alert-box" style="font-size:12px">' + w.ikon('alert', 15) + '<span>' + esc(r.aiWarning) + '</span></div>' : '') +
                   '<div class="grid-2">' +
                     '<div class="card stack-sm" style="padding:12px"><span class="muted" style="font-size:12px">Pola Terdeteksi</span><strong>' + esc(r.aiExtraction.pattern || '-') + '</strong></div>' +
                     '<div class="card stack-sm" style="padding:12px"><span class="muted" style="font-size:12px">Tren &amp; Harga Aktual</span><strong class="num">' + esc(r.aiExtraction.trend) + ' · ' + esc(r.aiExtraction.lastPrice) + '</strong></div>' +
+                    '<div class="card stack-sm" style="padding:12px"><span class="muted" style="font-size:12px">Support Terbaca</span><strong class="num text-bull">' + esc(r.aiExtraction.support || '-') + '</strong></div>' +
+                    '<div class="card stack-sm" style="padding:12px"><span class="muted" style="font-size:12px">Resistance Terbaca</span><strong class="num text-bear">' + esc(r.aiExtraction.resistance || '-') + '</strong></div>' +
                   '</div>' +
                   '<p style="font-size:13px">' + esc(r.aiExtraction.notes || '') + '</p>' +
                   (r.crossCheck ? '<div class="card card-bull stack-sm" style="padding:12px"><strong>Validasi Engine Deterministik: ' + esc(r.crossCheck.statusLabel) + ' (Grade ' + esc(r.crossCheck.grade) + ')</strong><span class="num">Entry ' + r.crossCheck.entry + ' · SL ' + r.crossCheck.sl + ' · TP1 ' + r.crossCheck.tp1 + '</span></div>' : '')
@@ -1667,9 +1690,9 @@
         var cf = ctx.el.querySelector('#cai-file');
         if (cf) cf.addEventListener('change', function () {
           var f = cf.files && cf.files[0]; if (!f) return;
-          var rd = new FileReader();
-          rd.onload = function () { stateChartAI.imgB64 = rd.result; stateChartAI.mime = f.type; draw(); };
-          rd.readAsDataURL(f);
+          compressChartImage(f, function (b64, mime) {
+            stateChartAI.imgB64 = b64; stateChartAI.mime = mime; draw();
+          });
         });
         var mkSel = ctx.el.querySelector('#cai-mk');
         if (mkSel) mkSel.addEventListener('change', function () { stateChartAI.market = mkSel.value; draw(); });
@@ -1677,12 +1700,14 @@
         if (form) form.addEventListener('submit', function (e) {
           e.preventDefault();
           if (!stateChartAI.imgB64) { w.UI.toast('Pilih file gambar chart terlebih dahulu.', 'warn'); return; }
+          var btn = ctx.el.querySelector('#btn-run-cai');
+          if (btn) { btn.disabled = true; btn.textContent = 'Menganalisa Chart...'; }
           stateChartAI.market = ctx.el.querySelector('#cai-mk').value;
           stateChartAI.symbol = ctx.el.querySelector('#cai-sym').value.trim().toUpperCase();
           stateChartAI.timeframe = ctx.el.querySelector('#cai-tf').value;
           w.T('analyze.chart', { market: stateChartAI.market, symbol: stateChartAI.symbol, timeframe: stateChartAI.timeframe, imageBase64: stateChartAI.imgB64, mimeType: stateChartAI.mime })
             .then(function (res) { stateChartAI.result = res; draw(); })
-            .catch(function (er) { w.UI.toast(er.message, 'err'); });
+            .catch(function (er) { w.UI.toast(er.message, 'err'); if (btn) { btn.disabled = false; btn.textContent = 'Analisa Chart Sekarang'; } });
         });
       }
       draw();

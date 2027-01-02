@@ -1,5 +1,5 @@
 /* Service Worker EasyTrader PWA (Cache aset statis saja; API GAS & Market tidak pernah di-cache SW) */
-var CACHE_NAME = 'easytrader-pwa-v1.3.7';
+var CACHE_NAME = 'easytrader-pwa-v1.3.8';
 var STATIC_ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ var STATIC_ASSETS = [
   './css/style.css',
   './js/config.js',
   './js/ikon.js',
+  './js/qris.js',
   './js/api.js',
   './js/data.js',
   './js/chart.js',

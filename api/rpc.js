@@ -331,14 +331,32 @@ const ACTIONS = {
         },
         settings: {
           appName: setMap.APP_NAME || M.APP_NAME,
-          qrisMerchant: setMap.QRIS_MERCHANT || 'EASYTRADER ID',
+          qrisMerchant: (function () { try { return (JSON.parse(setMap.PAYMENT_CONFIG || '{}').qrisMerchant) || setMap.QRIS_MERCHANT || 'EASYTRADER ID'; } catch (e) { return setMap.QRIS_MERCHANT || 'EASYTRADER ID'; } })(),
           modeDb: 'supabase-vercel',
           lockedMenus
         },
         instruments: M.DAFTAR_INSTRUMEN,
         brokersList: M.DAFTAR_BROKER_IDX,
         tierMap: M.TIER_SAHAM,
-        packages: Object.keys(M.PAKET_LANGGANAN).map((k) => M.PAKET_LANGGANAN[k])
+        packages: (function () {
+          try {
+            const arr = JSON.parse(setMap.SUBSCRIPTION_PACKAGES || 'null');
+            if (Array.isArray(arr) && arr.length) return arr.filter((x) => x && x.aktif !== false);
+          } catch (e) {}
+          return Object.keys(M.PAKET_LANGGANAN).map((k) => Object.assign({ id: k, aktif: true }, M.PAKET_LANGGANAN[k]));
+        })(),
+        paymentConfig: (function () {
+          let pc = {};
+          try { pc = JSON.parse(setMap.PAYMENT_CONFIG || '{}') || {}; } catch (e) {}
+          return {
+            enableQris: pc.enableQris !== false,
+            enableBank: !!pc.enableBank,
+            qrisMerchant: pc.qrisMerchant || setMap.QRIS_MERCHANT || 'EASYTRADER ID',
+            qrisStaticPayload: pc.qrisStaticPayload || '',
+            useUniqueCode: pc.useUniqueCode !== false,
+            bankAccounts: Array.isArray(pc.bankAccounts) ? pc.bankAccounts.filter((b) => b && b.aktif !== false) : []
+          };
+        })()
       };
     }
   },
@@ -930,7 +948,318 @@ const ACTIONS = {
       return { lockedMenus: clean };
     }
   },
-  'crm.list': { roles: ADMIN_ROLES, fn: async (_, __, cfg) => (await supaReq(cfg, 'GET', 'crm_kontak?select=*&order=dibuat_pada.desc&limit=300')) || [] }
+  'crm.list': { roles: ADMIN_ROLES, fn: async (_, __, cfg) => (await supaReq(cfg, 'GET', 'crm_kontak?select=*&order=dibuat_pada.desc&limit=300')) || [] },
+
+  'payment.config': {
+    publik: true,
+    fn: async (_, __, cfg) => {
+      const rows = await supaReq(cfg, 'GET', 'app_settings?select=key,value');
+      const map = {};
+      (rows || []).forEach((r) => { map[r.key] = r.value; });
+      let pkgs = null;
+      try { pkgs = JSON.parse(map.SUBSCRIPTION_PACKAGES || 'null'); } catch (e) {}
+      if (!Array.isArray(pkgs) || !pkgs.length) {
+        pkgs = [
+          { id: 'PKG-1B', nama: '1 Bulan', hari: 30, harga: 79000, hargaCoret: 99000, badge: 'Fleksibel', badgeTone: 'muted', aktif: true },
+          { id: 'PKG-6B', nama: '6 Bulan', hari: 180, harga: 349000, hargaCoret: 474000, badge: 'Hemat 26%', badgeTone: 'bull', aktif: true }
+        ];
+      }
+      let pc = {};
+      try { pc = JSON.parse(map.PAYMENT_CONFIG || '{}') || {}; } catch (e) {}
+      const bankAccounts = Array.isArray(pc.bankAccounts) ? pc.bankAccounts.filter((b) => b && b.aktif !== false) : [];
+      return {
+        packages: pkgs.filter((x) => x && x.aktif !== false),
+        paymentConfig: {
+          enableQris: pc.enableQris !== false,
+          enableBank: !!pc.enableBank && bankAccounts.length > 0,
+          qrisMerchant: pc.qrisMerchant || map.QRIS_MERCHANT || 'EASYTRADER ID',
+          qrisStaticPayload: pc.qrisStaticPayload || '',
+          useUniqueCode: pc.useUniqueCode !== false,
+          bankAccounts
+        }
+      };
+    }
+  },
+
+  'payment.checkVoucher': {
+    publik: true,
+    fn: async (_, p, cfg) => {
+      const code = String((p && p.code) || '').trim().toUpperCase();
+      const amount = Math.max(0, Number((p && p.amount) || 0));
+      if (!code) throw appError('VALIDATION', 'Masukkan kode voucher terlebih dahulu.');
+      const rows = await supaReq(cfg, 'GET', 'app_settings?select=key,value&key=eq.PROMO_VOUCHERS&limit=1');
+      let list = [];
+      try { list = JSON.parse((rows && rows[0] && rows[0].value) || '[]') || []; } catch (e) {}
+      const v = list.find((x) => x && String(x.code || '').toUpperCase() === code && x.aktif !== false);
+      if (!v) throw appError('NOT_FOUND', 'Kode voucher tidak ditemukan atau sudah tidak aktif.');
+      if (Number(v.maxUses || 0) > 0 && Number(v.usedCount || 0) >= Number(v.maxUses)) {
+        throw appError('LIMIT_REACHED', 'Kuota pemakaian kode voucher ini sudah habis.');
+      }
+      if (Number(v.minAmount || 0) > 0 && amount < Number(v.minAmount)) {
+        throw appError('VALIDATION', 'Minimal transaksi untuk voucher ini adalah Rp' + Number(v.minAmount).toLocaleString('id-ID'));
+      }
+      let discount = v.type === 'percent'
+        ? Math.round(amount * (Math.min(100, Math.max(0, Number(v.value || 0))) / 100))
+        : Math.round(Math.max(0, Number(v.value || 0)));
+      discount = Math.min(amount, discount);
+      return { valid: true, code: v.code, type: v.type, value: Number(v.value || 0), discount, finalAmount: Math.max(0, amount - discount) };
+    }
+  },
+
+  'payment.submit': {
+    publik: true,
+    fn: async (_, p, cfg) => {
+      const username = String((p && p.username) || '').trim().toLowerCase();
+      if (!username) throw appError('VALIDATION', 'Username akun wajib diisi agar admin dapat mengaktifkan langganan Anda.');
+      const rows = await supaReq(cfg, 'GET', 'app_settings?select=key,value');
+      const map = {};
+      (rows || []).forEach((r) => { map[r.key] = r.value; });
+      let pkgs = [];
+      try { pkgs = JSON.parse(map.SUBSCRIPTION_PACKAGES || '[]') || []; } catch (e) {}
+      if (!pkgs.length) {
+        pkgs = [
+          { id: 'PKG-1B', nama: '1 Bulan', hari: 30, harga: 79000, aktif: true },
+          { id: 'PKG-6B', nama: '6 Bulan', hari: 180, harga: 349000, aktif: true }
+        ];
+      }
+      const planId = String((p && p.planId) || '');
+      const planName = String((p && p.planName) || '1 Bulan');
+      const paket = pkgs.find((x) => (planId && x.id === planId) || x.nama === planName) || pkgs[0];
+
+      let finalAmount = Number(paket.harga || 0);
+      const voucherCode = String((p && p.voucherCode) || '').trim().toUpperCase();
+      let voucherNote = '';
+      if (voucherCode) {
+        let vList = [];
+        try { vList = JSON.parse(map.PROMO_VOUCHERS || '[]') || []; } catch (e) {}
+        const vi = vList.findIndex((x) => x && String(x.code || '').toUpperCase() === voucherCode && x.aktif !== false);
+        if (vi > -1) {
+          const v = vList[vi];
+          const okQuota = !(Number(v.maxUses || 0) > 0 && Number(v.usedCount || 0) >= Number(v.maxUses));
+          if (okQuota) {
+            const disc = v.type === 'percent' ? Math.round(finalAmount * (Math.min(100, Number(v.value || 0)) / 100)) : Math.round(Number(v.value || 0));
+            finalAmount = Math.max(0, finalAmount - Math.min(finalAmount, disc));
+            voucherNote = 'Voucher:' + v.code + '(-Rp' + Math.min(Number(paket.harga || 0), disc).toLocaleString('id-ID') + ')';
+            vList[vi].usedCount = Number(vList[vi].usedCount || 0) + 1;
+            try {
+              await supaReq(cfg, 'POST', 'app_settings?on_conflict=key', [{ key: 'PROMO_VOUCHERS', value: JSON.stringify(vList), is_public: false, updated_at: M.waktuWIB() }], { Prefer: 'resolution=merge-duplicates,return=minimal' });
+            } catch (e) {}
+          }
+        }
+      }
+
+      let pc = {};
+      try { pc = JSON.parse(map.PAYMENT_CONFIG || '{}') || {}; } catch (e) {}
+      const method = String((p && p.method) || 'QRIS').toUpperCase();
+      const uniq = (method === 'BANK' && pc.useUniqueCode !== false) ? Math.min(999, Math.max(0, Math.round(Number((p && p.uniqueCode) || 0)))) : 0;
+      if (uniq > 0) finalAmount += uniq;
+
+      let methodLabel = method === 'BANK' ? 'Transfer Bank' : 'QRIS Dinamis';
+      if (method === 'BANK' && p && p.bankId && Array.isArray(pc.bankAccounts)) {
+        const bnk = pc.bankAccounts.find((b) => b.id === p.bankId);
+        if (bnk) methodLabel = 'Transfer ' + bnk.bank + ' (' + bnk.noRek + ')';
+      }
+      const userNote = String((p && p.note) || '').trim().slice(0, 120);
+      const fullNote = [methodLabel, voucherNote, uniq ? ('KodeUnik:' + uniq) : '', userNote].filter(Boolean).join(' · ').slice(0, 200);
+
+      const users = await supaReq(cfg, 'GET', `profiles?select=id,username&username=eq.${encodeURIComponent(username)}&limit=1`);
+      const user = Array.isArray(users) && users[0];
+      const proofB64 = String((p && p.proofBase64) || '');
+      const proofUrl = (proofB64.indexOf('data:image/') === 0 && proofB64.length <= 220000) ? proofB64 : '';
+      const qrisRef = (method === 'BANK' ? 'TRF-' : 'QRIS-') + crypto.randomUUID().slice(0, 8).toUpperCase();
+
+      const inserted = await supaReq(cfg, 'POST', 'payments', [{
+        id: genId('PAY'),
+        user_id: user ? user.id : ('PENDING-' + username),
+        username,
+        plan_name: paket.nama,
+        duration_days: Number(paket.hari || 30),
+        amount: finalAmount,
+        qris_ref: qrisRef,
+        proof_url: proofUrl,
+        note: fullNote,
+        status: 'pending',
+        reviewed_by: '',
+        reviewed_at: '',
+        created_at: M.waktuWIB()
+      }]);
+      const row = (Array.isArray(inserted) && inserted[0]) || { id: '', qris_ref: qrisRef };
+      return { paymentId: row.id, qrisRef: row.qris_ref || qrisRef, amount: finalAmount, status: 'pending' };
+    }
+  },
+
+  'payment.status': {
+    publik: true,
+    fn: async (_, p, cfg) => {
+      const username = String((p && p.username) || '').trim().toLowerCase();
+      const qrisRef = String((p && p.qrisRef) || '').trim().toUpperCase();
+      if (!username && !qrisRef) throw appError('VALIDATION', 'Masukkan username atau kode referensi.');
+      const filter = qrisRef
+        ? `qris_ref=eq.${encodeURIComponent(qrisRef)}`
+        : `username=eq.${encodeURIComponent(username)}`;
+      const rows = await supaReq(cfg, 'GET', `payments?select=id,username,plan_name,amount,qris_ref,note,status,created_at,reviewed_at&${filter}&order=created_at.desc&limit=5`);
+      return rows || [];
+    }
+  },
+
+  'admin.paymentConfigGet': {
+    roles: ADMIN_ROLES,
+    fn: async (_, __, cfg) => {
+      const rows = await supaReq(cfg, 'GET', 'app_settings?select=key,value');
+      const map = {};
+      (rows || []).forEach((r) => { map[r.key] = r.value; });
+      let packages = null;
+      try { packages = JSON.parse(map.SUBSCRIPTION_PACKAGES || 'null'); } catch (e) {}
+      if (!Array.isArray(packages) || !packages.length) {
+        packages = [
+          { id: 'PKG-1B', nama: '1 Bulan', hari: 30, harga: 79000, hargaCoret: 99000, badge: 'Fleksibel', badgeTone: 'muted', aktif: true },
+          { id: 'PKG-6B', nama: '6 Bulan', hari: 180, harga: 349000, hargaCoret: 474000, badge: 'Hemat 26%', badgeTone: 'bull', aktif: true }
+        ];
+      }
+      let paymentConfig = {};
+      try { paymentConfig = JSON.parse(map.PAYMENT_CONFIG || '{}') || {}; } catch (e) {}
+      let vouchers = [];
+      try { vouchers = JSON.parse(map.PROMO_VOUCHERS || '[]') || []; } catch (e) {}
+      return {
+        packages,
+        paymentConfig: {
+          enableQris: paymentConfig.enableQris !== false,
+          enableBank: !!paymentConfig.enableBank,
+          qrisMerchant: paymentConfig.qrisMerchant || map.QRIS_MERCHANT || 'EASYTRADER ID',
+          qrisStaticPayload: paymentConfig.qrisStaticPayload || '',
+          useUniqueCode: paymentConfig.useUniqueCode !== false,
+          adminWa: paymentConfig.adminWa || '',
+          bankAccounts: Array.isArray(paymentConfig.bankAccounts) ? paymentConfig.bankAccounts : []
+        },
+        vouchers
+      };
+    }
+  },
+
+  'admin.paymentConfigSave': {
+    roles: ADMIN_ROLES,
+    fn: async (_, p, cfg) => {
+      const upserts = [];
+      const now = M.waktuWIB();
+      if (Array.isArray(p && p.packages)) {
+        const cleanPkgs = p.packages.filter((x) => x && x.nama).map((x, idx) => ({
+          id: String(x.id || ('PKG-' + (idx + 1))),
+          nama: String(x.nama).trim().slice(0, 40),
+          hari: Math.max(1, Math.round(Number(x.hari || 30))),
+          harga: Math.max(0, Math.round(Number(x.harga || 0))),
+          hargaCoret: Math.max(0, Math.round(Number(x.hargaCoret || 0))),
+          badge: String(x.badge || '').trim().slice(0, 24),
+          badgeTone: ['bull', 'indigo', 'warn', 'muted'].indexOf(x.badgeTone) > -1 ? x.badgeTone : 'muted',
+          aktif: x.aktif !== false
+        }));
+        upserts.push({ key: 'SUBSCRIPTION_PACKAGES', value: JSON.stringify(cleanPkgs), is_public: true, updated_at: now });
+      }
+      if (p && p.paymentConfig) {
+        const pc = p.paymentConfig;
+        const cleanPc = {
+          enableQris: pc.enableQris !== false,
+          enableBank: !!pc.enableBank,
+          qrisMerchant: String(pc.qrisMerchant || 'EASYTRADER ID').trim().slice(0, 40),
+          qrisStaticPayload: String(pc.qrisStaticPayload || '').trim(),
+          useUniqueCode: pc.useUniqueCode !== false,
+          adminWa: String(pc.adminWa || '').trim().slice(0, 30),
+          bankAccounts: Array.isArray(pc.bankAccounts) ? pc.bankAccounts.filter((b) => b && b.bank && b.noRek).map((b, idx) => ({
+            id: String(b.id || ('BNK-' + (idx + 1))),
+            bank: String(b.bank).trim().slice(0, 24),
+            noRek: String(b.noRek).trim().slice(0, 36),
+            atasNama: String(b.atasNama || '').trim().slice(0, 50),
+            aktif: b.aktif !== false
+          })) : []
+        };
+        upserts.push({ key: 'PAYMENT_CONFIG', value: JSON.stringify(cleanPc), is_public: false, updated_at: now });
+        upserts.push({ key: 'QRIS_MERCHANT', value: cleanPc.qrisMerchant, is_public: true, updated_at: now });
+      }
+      if (Array.isArray(p && p.vouchers)) {
+        const cleanV = p.vouchers.filter((v) => v && v.code).map((v, idx) => ({
+          id: String(v.id || ('VCH-' + (idx + 1))),
+          code: String(v.code).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24),
+          type: v.type === 'nominal' ? 'nominal' : 'percent',
+          value: Math.max(0, Number(v.value || 0)),
+          minAmount: Math.max(0, Number(v.minAmount || 0)),
+          maxUses: Math.max(0, Math.round(Number(v.maxUses || 0))),
+          usedCount: Math.max(0, Math.round(Number(v.usedCount || 0))),
+          aktif: v.aktif !== false
+        }));
+        upserts.push({ key: 'PROMO_VOUCHERS', value: JSON.stringify(cleanV), is_public: false, updated_at: now });
+      }
+      if (upserts.length) {
+        await supaReq(cfg, 'POST', 'app_settings?on_conflict=key', upserts, { Prefer: 'resolution=merge-duplicates,return=minimal' });
+      }
+      return { saved: true };
+    }
+  },
+
+  'analyze.chart': {
+    publik: false,
+    fn: async (_, p) => {
+      if (!p || !p.imageBase64) throw appError('VALIDATION', 'Unggah gambar chart terlebih dahulu.');
+      const key = process.env.GEMINI_API_KEY || '';
+      if (!key) throw appError('FALLBACK_GAS', 'GEMINI_API_KEY belum diset di Vercel Env, dialihkan ke GAS.');
+
+      const market = String(p.market || 'SAHAM_ID').toUpperCase();
+      const symbol = String(p.symbol || 'BBCA').toUpperCase().trim();
+      const timeframe = String(p.timeframe || 'D1').toUpperCase();
+      const cleanB64 = String(p.imageBase64 || '').replace(/^data:[^;]+;base64,/, '');
+      const cleanMime = p.mimeType || 'image/jpeg';
+      const prompt = 'Kamu analis teknikal profesional. Analisa screenshot chart trading untuk ' + symbol + ' (timeframe ' + timeframe + '). ' +
+        'Baca harga terakhir yang terlihat di sumbu harga, pola candlestick/chart, area support terdekat, area resistance terdekat, indikator yang tampak, dan arah tren. ' +
+        'Kembalikan JSON murni saja tanpa teks lain: {"lastPrice":0,"pattern":"","trend":"BULLISH|BEARISH|SIDEWAYS","support":0,"resistance":0,"notes":"penjelasan singkat padat bahasa Indonesia"}';
+
+      let ai = null, aiPowered = false, aiModel = '', aiWarning = '';
+      const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+      for (let mi = 0; mi < models.length && !ai; mi++) {
+        const model = models[mi];
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
+        for (let attempt = 0; attempt < 2 && !ai; attempt++) {
+          try {
+            const resp = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: cleanMime, data: cleanB64 } }] }],
+                generationConfig: { temperature: 0.1, maxOutputTokens: 1024, responseMimeType: 'application/json' }
+              })
+            });
+            if (resp.ok) {
+              const j = await resp.json();
+              const raw = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts && j.candidates[0].content.parts[0] && j.candidates[0].content.parts[0].text;
+              if (raw) {
+                const cleaned = String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+                try { ai = JSON.parse(cleaned); } catch (e) { const m = cleaned.match(/\{[\s\S]*\}/); if (m) ai = JSON.parse(m[0]); }
+                if (ai) { aiPowered = true; aiModel = model; }
+              }
+            } else {
+              aiWarning = 'HTTP ' + resp.status + ' (' + model + ')';
+              if (resp.status === 404) break;
+              if (resp.status === 429 || resp.status >= 500) await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+            }
+          } catch (e) { aiWarning = e.message; }
+        }
+      }
+
+      const tech = await AN.jalankanAnalisaTeknikal({
+        market, symbol,
+        style: timeframe === 'M15' ? 'SCALPING' : (timeframe === 'H1' ? 'DAYTRADE' : (timeframe === 'W1' ? 'POSITION' : 'SWING')),
+        livePrice: ai ? Number(ai.lastPrice || 0) : 0,
+        allowIntraday: true, fresh: true
+      });
+      if (!ai) {
+        ai = {
+          lastPrice: tech.lastPrice,
+          pattern: tech.indicators.bos === 'BULLISH' ? 'Break of Structure Bullish' : (tech.indicators.bos === 'BEARISH' ? 'Break of Structure Bearish' : 'Konsolidasi / Pullback EMA20'),
+          trend: tech.direction === 'BUY' ? 'BULLISH' : (tech.direction === 'SELL' ? 'BEARISH' : 'SIDEWAYS'),
+          support: tech.sl, resistance: tech.tp1,
+          notes: 'Divalidasi langsung dari data publik real-time (' + tech.dataSource + ').'
+        };
+      }
+      return { aiExtraction: ai, crossCheck: tech, verified: true, aiPowered, aiModel, aiWarning: aiPowered ? '' : aiWarning };
+    }
+  }
 };
 
 // ============================================================================

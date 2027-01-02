@@ -21,7 +21,8 @@
         ['admin.members', {}],
         ['admin.trials', {}],
         ['admin.logs', {}],
-        ['crm.list', {}]
+        ['crm.list', {}],
+        ['admin.paymentConfigGet', {}]
       ];
       if (w.Sesi.me && w.Sesi.me.role === 'superadmin') list.push(['admin.secretsGet', {}]);
       return list;
@@ -40,6 +41,7 @@
         w.Q('admin.trials', {}),
         w.Q('admin.logs', {}),
         w.Q('crm.list', {}),
+        w.Q('admin.paymentConfigGet', {}),
         role === 'superadmin' ? w.Q('admin.secretsGet', {}) : Promise.resolve(null)
       ]).then(function (all) {
         if (ctx.basi()) return;
@@ -49,8 +51,13 @@
         var trials = all[3] || [];
         var logs = all[4] || { logs: [], signals: [] };
         var crm = all[5] || { kontak: [], blasts: [], antrianPending: 0 };
-        var sec = all[6];
+        var payCfgData = all[6] || { packages: [], paymentConfig: {}, vouchers: [] };
+        var sec = all[7];
         var pendingCnt = pays.filter(function (p) { return p.status === 'pending'; }).length;
+        var cfgPkgs = JSON.parse(JSON.stringify(payCfgData.packages || []));
+        var cfgPc = Object.assign({ enableQris: true, enableBank: false, qrisMerchant: 'EASYTRADER ID', qrisStaticPayload: '', useUniqueCode: true, adminWa: '', bankAccounts: [] }, payCfgData.paymentConfig || {});
+        cfgPc.bankAccounts = JSON.parse(JSON.stringify(cfgPc.bankAccounts || []));
+        var cfgVch = JSON.parse(JSON.stringify(payCfgData.vouchers || []));
 
         function draw() {
           var t = stateAdm.tab;
@@ -71,6 +78,7 @@
               '<div class="tabs" role="tablist">' +
                 '<button type="button" class="tab-btn" data-at="ringkasan" aria-selected="' + (t === 'ringkasan') + '">Ringkasan</button>' +
                 '<button type="button" class="tab-btn" data-at="pembayaran" aria-selected="' + (t === 'pembayaran') + '">Pembayaran ' + (pendingCnt ? '(' + pendingCnt + ')' : '') + '</button>' +
+                '<button type="button" class="tab-btn" data-at="harga" aria-selected="' + (t === 'harga') + '">Harga, QRIS &amp; Rekening</button>' +
                 '<button type="button" class="tab-btn" data-at="member" aria-selected="' + (t === 'member') + '">Member</button>' +
                 '<button type="button" class="tab-btn" data-at="trial" aria-selected="' + (t === 'trial') + '">Kode Trial</button>' +
                 '<button type="button" class="tab-btn" data-at="crm" aria-selected="' + (t === 'crm') + '">CRM &amp; Rahasia API</button>' +
@@ -140,6 +148,96 @@
                       }).join('') +
                     '</tbody></table></div>') +
               '</section>'
+            ) : '') +
+
+            (t === 'harga' ? (
+              '<div class="stack">' +
+                '<section class="card stack">' +
+                  '<div class="row-between" style="flex-wrap:wrap;gap:8px">' +
+                    '<div class="stack-sm"><h2 class="h2">Pengaturan Paket Langganan (Halaman Login)</h2><p class="muted" style="font-size:12.5px">Atur nama paket, durasi, harga jual, harga coret, dan badge promo.</p></div>' +
+                    '<div class="row">' +
+                      '<button type="button" class="btn btn-sm" id="btn-add-pkg">+ Tambah Paket</button>' +
+                      '<button type="button" class="btn btn-primary btn-sm" id="btn-save-paycfg">Simpan Semua Pengaturan</button>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div class="stack-sm">' +
+                    cfgPkgs.map(function (pk, idx) {
+                      return '<div class="card stack-sm" style="padding:12px;background:var(--bg)">' +
+                        '<div class="grid-4">' +
+                          '<div class="field"><label>Nama Paket</label><input class="input" data-pk-i="' + idx + '" data-pk-f="nama" value="' + esc(pk.nama) + '"></div>' +
+                          '<div class="field"><label>Durasi (Hari)</label><input class="input num" type="number" data-pk-i="' + idx + '" data-pk-f="hari" value="' + Number(pk.hari || 30) + '"></div>' +
+                          '<div class="field"><label>Harga Jual (Rp)</label><input class="input num" type="number" data-pk-i="' + idx + '" data-pk-f="harga" value="' + Number(pk.harga || 0) + '"></div>' +
+                          '<div class="field"><label>Harga Coret (Rp)</label><input class="input num" type="number" data-pk-i="' + idx + '" data-pk-f="hargaCoret" value="' + Number(pk.hargaCoret || 0) + '"></div>' +
+                        '</div>' +
+                        '<div class="row-between" style="flex-wrap:wrap;gap:8px">' +
+                          '<div class="row" style="gap:8px">' +
+                            '<input class="input" style="max-width:150px" placeholder="Badge (mis. Hemat 26%)" data-pk-i="' + idx + '" data-pk-f="badge" value="' + esc(pk.badge || '') + '">' +
+                            '<select class="select" style="max-width:120px" data-pk-i="' + idx + '" data-pk-f="badgeTone">' +
+                              ['muted', 'bull', 'indigo', 'warn'].map(function (tn) { return '<option value="' + tn + '"' + (pk.badgeTone === tn ? ' selected' : '') + '>' + tn + '</option>'; }).join('') +
+                            '</select>' +
+                            '<label class="btn btn-sm"><input type="checkbox" data-pk-i="' + idx + '" data-pk-f="aktif"' + (pk.aktif !== false ? ' checked' : '') + '><span>Aktif</span></label>' +
+                          '</div>' +
+                          '<button type="button" class="btn btn-sm btn-danger-ghost" data-del-pkg="' + idx + '">Hapus Paket</button>' +
+                        '</div>' +
+                      '</div>';
+                    }).join('') +
+                  '</div>' +
+                '</section>' +
+
+                '<div class="grid-2">' +
+                  '<section class="card stack">' +
+                    '<div class="row-between"><h2 class="h2">QRIS Dinamis</h2><label class="btn btn-sm"><input type="checkbox" id="pc-en-qris"' + (cfgPc.enableQris !== false ? ' checked' : '') + '><span>Aktifkan QRIS</span></label></div>' +
+                    '<div class="field"><label for="pc-merchant">Nama Merchant QRIS</label><input id="pc-merchant" class="input" value="' + esc(cfgPc.qrisMerchant || 'EASYTRADER ID') + '"></div>' +
+                    '<div class="field">' +
+                      '<label for="pc-qris-str">Payload Teks QRIS Statis</label>' +
+                      '<textarea id="pc-qris-str" class="textarea mono" style="min-height:76px;font-size:11.5px" placeholder="000201010211...">' + esc(cfgPc.qrisStaticPayload || '') + '</textarea>' +
+                    '</div>' +
+                    '<div class="row-between" style="flex-wrap:wrap;gap:8px">' +
+                      '<label class="btn btn-sm" for="pc-qris-img">' + w.ikon('upload', 14) + '<span>Scan dari Gambar QRIS Statis</span><input id="pc-qris-img" type="file" accept="image/*" class="sr-only"></label>' +
+                      (cfgPc.qrisStaticPayload ? '<span class="badge badge-bull">Payload Terpasang</span>' : '<span class="badge badge-warn">Belum Terpasang</span>') +
+                    '</div>' +
+                    (cfgPc.qrisStaticPayload ? '<div class="row" style="gap:12px;align-items:center;background:var(--bg);padding:10px;border-radius:var(--radius-md)"><canvas id="adm-qris-prev" style="background:#fff;border:1px solid var(--border);border-radius:6px;max-width:110px;height:auto"></canvas><div class="stack-sm"><strong style="font-size:12.5px">Pratinjau QRIS Dinamis</strong><span class="muted" style="font-size:12px">Simulasi nominal Rp' + Number((cfgPkgs[0] && cfgPkgs[0].harga) || 79000).toLocaleString('id-ID') + '</span></div></div>' : '') +
+                  '</section>' +
+
+                  '<section class="card stack">' +
+                    '<div class="row-between"><h2 class="h2">Rekening Transfer &amp; Notifikasi</h2><label class="btn btn-sm"><input type="checkbox" id="pc-en-bank"' + (cfgPc.enableBank ? ' checked' : '') + '><span>Aktifkan Transfer</span></label></div>' +
+                    '<div class="row" style="flex-wrap:wrap;gap:8px">' +
+                      '<label class="btn btn-sm"><input type="checkbox" id="pc-uniq"' + (cfgPc.useUniqueCode !== false ? ' checked' : '') + '><span>Kode Unik 3 Digit Otomatis</span></label>' +
+                      '<button type="button" class="btn btn-sm" id="btn-add-bank">+ Tambah Rekening</button>' +
+                    '</div>' +
+                    '<div class="field"><label for="pc-adm-wa">No. WhatsApp Admin (Notif Pembayaran Masuk)</label><input id="pc-adm-wa" class="input mono" value="' + esc(cfgPc.adminWa || '') + '" placeholder="0812xxxx (opsional)"></div>' +
+                    '<div class="stack-sm">' +
+                      (cfgPc.bankAccounts.length === 0 ? '<p class="muted" style="font-size:12.5px">Belum ada rekening bank. Klik + Tambah Rekening di atas.</p>' : cfgPc.bankAccounts.map(function (bn, bi) {
+                        return '<div class="card stack-sm" style="padding:10px;background:var(--bg)">' +
+                          '<div class="grid-3">' +
+                            '<input class="input" placeholder="Bank (BCA/BRI/DANA)" data-bn-i="' + bi + '" data-bn-f="bank" value="' + esc(bn.bank) + '">' +
+                            '<input class="input mono" placeholder="No. Rekening" data-bn-i="' + bi + '" data-bn-f="noRek" value="' + esc(bn.noRek) + '">' +
+                            '<input class="input" placeholder="Atas Nama" data-bn-i="' + bi + '" data-bn-f="atasNama" value="' + esc(bn.atasNama || '') + '">' +
+                          '</div>' +
+                          '<div class="row-between"><label class="btn btn-sm"><input type="checkbox" data-bn-i="' + bi + '" data-bn-f="aktif"' + (bn.aktif !== false ? ' checked' : '') + '><span>Aktif</span></label><button type="button" class="btn btn-sm btn-danger-ghost" data-del-bank="' + bi + '">Hapus</button></div>' +
+                        '</div>';
+                      }).join('')) +
+                    '</div>' +
+                  '</section>' +
+                '</div>' +
+
+                '<section class="card stack">' +
+                  '<div class="row-between"><h2 class="h2">Kode Voucher / Promo Diskon</h2><button type="button" class="btn btn-sm" id="btn-add-vch">+ Tambah Voucher</button></div>' +
+                  (cfgVch.length === 0 ? '<p class="muted" style="font-size:12.5px">Belum ada kode voucher promo.</p>' : (
+                    '<div class="stack-sm">' + cfgVch.map(function (vc, vi) {
+                      return '<div class="row" style="flex-wrap:wrap;gap:8px;background:var(--bg);padding:10px;border-radius:var(--radius-md)">' +
+                        '<input class="input mono" style="max-width:130px" placeholder="KODE" data-vc-i="' + vi + '" data-vc-f="code" value="' + esc(vc.code) + '">' +
+                        '<select class="select" style="max-width:120px" data-vc-i="' + vi + '" data-vc-f="type"><option value="percent"' + (vc.type !== 'nominal' ? ' selected' : '') + '>Persen (%)</option><option value="nominal"' + (vc.type === 'nominal' ? ' selected' : '') + '>Nominal (Rp)</option></select>' +
+                        '<input class="input num" type="number" style="max-width:120px" placeholder="Nilai" data-vc-i="' + vi + '" data-vc-f="value" value="' + Number(vc.value || 0) + '">' +
+                        '<input class="input num" type="number" style="max-width:110px" placeholder="Kuota (0=∞)" data-vc-i="' + vi + '" data-vc-f="maxUses" value="' + Number(vc.maxUses || 0) + '">' +
+                        '<span class="muted" style="font-size:12px">Dipakai: ' + Number(vc.usedCount || 0) + '</span>' +
+                        '<label class="btn btn-sm"><input type="checkbox" data-vc-i="' + vi + '" data-vc-f="aktif"' + (vc.aktif !== false ? ' checked' : '') + '><span>Aktif</span></label>' +
+                        '<button type="button" class="btn btn-sm btn-danger-ghost" data-del-vch="' + vi + '">Hapus</button>' +
+                      '</div>';
+                    }).join('') + '</div>'
+                  )) +
+                '</section>' +
+              '</div>'
             ) : '') +
 
             (t === 'member' ? (
@@ -225,6 +323,11 @@
             ) : '');
 
           bind();
+          if (t === 'harga' && cfgPc.qrisStaticPayload && w.QRIS) {
+            var pvCvs = ctx.el.querySelector('#adm-qris-prev');
+            var simAmt = (cfgPkgs[0] && cfgPkgs[0].harga) || 79000;
+            if (pvCvs) w.QRIS.renderCanvas(pvCvs, w.QRIS.buildDynamic(cfgPc.qrisStaticPayload, simAmt), { size: 110 });
+          }
         }
 
         function bind() {
@@ -333,6 +436,93 @@
             }, { sesudah: [['admin.secretsGet', {}]] }).then(function () {
               w.UI.toast('Rahasia & saklar notifikasi tersimpan di Script Properties.', 'ok'); w.Router.muatUlang();
             }).catch(function (er) { w.UI.toast(er.message, 'err'); });
+          });
+
+          // Event Handlers Tab Harga, QRIS & Rekening
+          ctx.el.querySelectorAll('[data-pk-i]').forEach(function (el) {
+            el.addEventListener('change', function () {
+              var i = Number(el.getAttribute('data-pk-i'));
+              var f = el.getAttribute('data-pk-f');
+              if (!cfgPkgs[i]) return;
+              cfgPkgs[i][f] = el.type === 'checkbox' ? el.checked : (el.type === 'number' ? Number(el.value || 0) : el.value);
+            });
+          });
+          var bAddPkg = ctx.el.querySelector('#btn-add-pkg');
+          if (bAddPkg) bAddPkg.addEventListener('click', function () {
+            cfgPkgs.push({ id: 'PKG-' + Date.now().toString().slice(-4), nama: '3 Bulan', hari: 90, harga: 199000, hargaCoret: 237000, badge: 'Populer', badgeTone: 'indigo', aktif: true });
+            draw();
+          });
+          ctx.el.querySelectorAll('[data-del-pkg]').forEach(function (b) {
+            b.addEventListener('click', function () { cfgPkgs.splice(Number(b.getAttribute('data-del-pkg')), 1); draw(); });
+          });
+
+          ctx.el.querySelectorAll('[data-bn-i]').forEach(function (el) {
+            el.addEventListener('change', function () {
+              var i = Number(el.getAttribute('data-bn-i'));
+              var f = el.getAttribute('data-bn-f');
+              if (cfgPc.bankAccounts[i]) cfgPc.bankAccounts[i][f] = el.type === 'checkbox' ? el.checked : el.value;
+            });
+          });
+          var bAddBank = ctx.el.querySelector('#btn-add-bank');
+          if (bAddBank) bAddBank.addEventListener('click', function () {
+            cfgPc.bankAccounts.push({ id: 'BNK-' + Date.now().toString().slice(-4), bank: 'BCA', noRek: '', atasNama: '', aktif: true });
+            cfgPc.enableBank = true;
+            draw();
+          });
+          ctx.el.querySelectorAll('[data-del-bank]').forEach(function (b) {
+            b.addEventListener('click', function () { cfgPc.bankAccounts.splice(Number(b.getAttribute('data-del-bank')), 1); draw(); });
+          });
+
+          ctx.el.querySelectorAll('[data-vc-i]').forEach(function (el) {
+            el.addEventListener('change', function () {
+              var i = Number(el.getAttribute('data-vc-i'));
+              var f = el.getAttribute('data-vc-f');
+              if (cfgVch[i]) cfgVch[i][f] = el.type === 'checkbox' ? el.checked : (el.type === 'number' ? Number(el.value || 0) : el.value);
+            });
+          });
+          var bAddVch = ctx.el.querySelector('#btn-add-vch');
+          if (bAddVch) bAddVch.addEventListener('click', function () {
+            cfgVch.push({ id: 'VCH-' + Date.now().toString().slice(-4), code: 'PROMO10', type: 'percent', value: 10, minAmount: 0, maxUses: 50, usedCount: 0, aktif: true });
+            draw();
+          });
+          ctx.el.querySelectorAll('[data-del-vch]').forEach(function (b) {
+            b.addEventListener('click', function () { cfgVch.splice(Number(b.getAttribute('data-del-vch')), 1); draw(); });
+          });
+
+          var qImg = ctx.el.querySelector('#pc-qris-img');
+          if (qImg) qImg.addEventListener('change', function () {
+            var f = qImg.files && qImg.files[0];
+            if (!f || !w.QRIS) return;
+            w.QRIS.decodeFile(f).then(function (payload) {
+              cfgPc.qrisStaticPayload = payload;
+              var mName = w.QRIS.extractMerchantName(payload);
+              if (mName) cfgPc.qrisMerchant = mName;
+              w.UI.toast('Payload QRIS berhasil dibaca otomatis!', 'ok');
+              draw();
+            }).catch(function (er) { w.UI.toast(er.message, 'err'); });
+          });
+
+          var bSavePayCfg = ctx.el.querySelector('#btn-save-paycfg');
+          if (bSavePayCfg) bSavePayCfg.addEventListener('click', function () {
+            var mInp = ctx.el.querySelector('#pc-merchant');
+            var sInp = ctx.el.querySelector('#pc-qris-str');
+            var waInp = ctx.el.querySelector('#pc-adm-wa');
+            var eqCb = ctx.el.querySelector('#pc-en-qris');
+            var ebCb = ctx.el.querySelector('#pc-en-bank');
+            var uqCb = ctx.el.querySelector('#pc-uniq');
+            if (mInp) cfgPc.qrisMerchant = mInp.value.trim();
+            if (sInp) cfgPc.qrisStaticPayload = sInp.value.trim();
+            if (waInp) cfgPc.adminWa = waInp.value.trim();
+            if (eqCb) cfgPc.enableQris = eqCb.checked;
+            if (ebCb) cfgPc.enableBank = ebCb.checked;
+            if (uqCb) cfgPc.useUniqueCode = uqCb.checked;
+            bSavePayCfg.disabled = true;
+            w.T('admin.paymentConfigSave', { packages: cfgPkgs, paymentConfig: cfgPc, vouchers: cfgVch }, { sesudah: [['admin.paymentConfigGet', {}], ['auth.boot', {}]] })
+              .then(function () {
+                w.UI.toast('Pengaturan harga paket, QRIS, rekening & voucher tersimpan!', 'ok');
+                w.Router.muatUlang();
+              })
+              .catch(function (er) { w.UI.toast(er.message, 'err'); bSavePayCfg.disabled = false; });
           });
         }
 

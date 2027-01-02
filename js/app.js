@@ -207,7 +207,9 @@
               '<button type="button" class="btn btn-primary btn-sm btn-block" id="btn-pwa-d" style="display:none">' + w.ikon('download', 15) + '<span>Pasang Aplikasi (PWA)</span></button>' +
               '<div class="card stack-sm" style="padding:12px">' +
                 '<div class="row-between"><strong style="font-size:13px">' + (me.username || 'Member') + '</strong><span class="badge badge-bull">' + (me.plan_name || 'Aktif') + '</span></div>' +
+                (me.subscription_until ? '<span class="muted" style="font-size:11px">Aktif s.d. ' + String(me.subscription_until).slice(0, 10) + '</span>' : '') +
                 '<span class="muted" id="et-conn-badge" style="font-size:11.5px">' + (w.API.modeDemo ? 'Mode Pratinjau Lokal' : (w.API.modeVercel ? 'Mode Turbo · Vercel SG' : 'Terhubung Server GAS')) + '</span>' +
+                (me.role === 'member' ? '<button type="button" class="btn btn-sm btn-block" id="btn-renew-plan" style="margin-top:4px">' + w.ikon('qr', 14) + '<span>Perpanjang / Upgrade</span></button>' : '') +
               '</div>' +
               '<button type="button" class="btn btn-danger-ghost btn-block" id="btn-logout">' + w.ikon('logout', 16) + '<span>Keluar</span></button>' +
             '</div>' +
@@ -271,6 +273,27 @@
       var bg = document.getElementById('drawer-bg');
       if (bd) bd.addEventListener('click', function () { Shell.setDrawer(!Shell.drawerOpen); });
       if (bg) bg.addEventListener('click', function () { Shell.setDrawer(false); });
+      var bRenew = document.getElementById('btn-renew-plan');
+      if (bRenew) bRenew.addEventListener('click', function () {
+        Shell.setDrawer(false);
+        var host = document.createElement('div');
+        host.className = 'modal-backdrop';
+        host.innerHTML =
+          '<div class="modal-card stack" style="max-width:520px;max-height:90vh;overflow-y:auto">' +
+            '<div class="row-between"><strong class="h2">Perpanjang / Upgrade Paket</strong><button type="button" class="btn btn-sm" id="mdl-renew-close">Tutup</button></div>' +
+            '<div id="mdl-renew-body"></div>' +
+          '</div>';
+        document.body.appendChild(host);
+        host.querySelector('#mdl-renew-close').addEventListener('click', function () { host.remove(); });
+        host.addEventListener('click', function (e) { if (e.target === host) host.remove(); });
+        if (w.PageAuth && w.PageAuth.renderPaymentWidget) {
+          w.PageAuth.renderPaymentWidget(host.querySelector('#mdl-renew-body'), {
+            username: (Sesi.me && Sesi.me.username) || '',
+            packages: (Sesi.boot && Sesi.boot.packages) || null,
+            paymentConfig: (Sesi.boot && Sesi.boot.paymentConfig) || null
+          });
+        }
+      });
       document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && Shell.drawerOpen) Shell.setDrawer(false); });
       document.querySelectorAll('[data-nav]').forEach(function (a) {
         a.addEventListener('click', function () { Shell.setDrawer(false); });
