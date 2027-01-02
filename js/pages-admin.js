@@ -293,7 +293,7 @@
                 '</section>' +
 
                 (sec ? (
-                  '<form id="form-secrets" class="card stack">' +
+                  '<form id="form-secrets" class="card stack" autocomplete="off">' +
                     '<h2 class="h2">Rahasia Server (Script Properties)</h2>' +
                     '<p class="muted" style="font-size:12.5px">Token disimpan di Script Properties GAS (tidak pernah dikirim mentah). Biarkan kosong jika tidak ingin mengubah; isi <code>__HAPUS__</code> untuk menghapus.</p>' +
                     '<div class="row">' +
@@ -303,7 +303,8 @@
                     '</div>' +
                     Object.keys(sec.rahasia).map(function (k) {
                       var item = sec.rahasia[k];
-                      return '<div class="field"><label for="sec-' + k + '">' + esc(item.label) + ' <span class="badge ' + (item.ada ? 'badge-bull' : 'badge-muted') + '">' + (item.ada ? 'Terpasang ' + esc(item.tampil) : 'Kosong') + '</span></label><input id="sec-' + k + '" data-seckey="' + k + '" class="input mono" type="password" placeholder="Masukkan nilai baru..."></div>';
+                      var isUrl = k === 'SUPABASE_URL';
+                      return '<div class="field"><label for="sec-' + k + '">' + esc(item.label) + ' <span class="badge ' + (item.ada ? 'badge-bull' : 'badge-muted') + '">' + (item.ada ? 'Terpasang ' + esc(item.tampil) : 'Kosong') + '</span></label><input id="sec-' + k + '" name="sec_' + k + '" data-seckey="' + k + '" class="input mono" type="' + (isUrl ? 'url' : 'password') + '" autocomplete="' + (isUrl ? 'off' : 'new-password') + '" data-lpignore="true" placeholder="' + (isUrl ? 'https://xxxx.supabase.co (kosongkan jika tidak diubah)' : 'Masukkan nilai baru...') + '"></div>';
                     }).join('') +
                     '<button type="submit" class="btn btn-primary">Simpan ke Script Properties</button>' +
                   '</form>'
@@ -426,6 +427,10 @@
             fSec.querySelectorAll('[data-seckey]').forEach(function (inp) {
               if (inp.value.trim()) rah[inp.getAttribute('data-seckey')] = inp.value.trim();
             });
+            if (rah.SUPABASE_URL && rah.SUPABASE_URL !== '__HAPUS__' && rah.SUPABASE_URL.indexOf('.') < 0) {
+              w.UI.toast('URL Proyek Supabase tidak valid (terdeteksi autofill browser). Kosongkan atau isi https://xxxx.supabase.co.', 'err');
+              return;
+            }
             w.T('admin.secretsSave', {
               rahasia: rah,
               saklar: {
